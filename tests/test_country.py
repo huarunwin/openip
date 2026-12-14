@@ -1,5 +1,7 @@
+import datetime as dt
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +23,38 @@ class CountryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 update.country_asset(dict(info, assets=bad))
 
+    def test_preloaded_metadata_still_checks_the_fixed_download(self):
+        data = b"snapshot"
+        today = dt.datetime.now(dt.UTC)
+        asset = {
+            "name": "user-country.csv",
+            "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+            "updated_at": today.isoformat(),
+            "browser_download_url": "https://example.org/untrusted.csv",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            release = root / "supplied.json"
+            release.write_text(json.dumps({"tag_name": "latest", "assets": [asset]}))
+            source = root / "user-country.csv"
+            source.write_bytes(data)
+            with (
+                patch.dict(os.environ, {"SAPICS_RELEASE_JSON": str(release)}),
+                patch.object(update, "download", return_value=source) as fetch,
+            ):
+                self.assertTrue(update.fetch(root, "country"))
+                fetch.assert_called_once_with(
+                    "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.csv",
+                    source,
+                )
+                self.assertEqual(
+                    (root / "country.date").read_text(), today.date().isoformat()
+                )
+                source.write_bytes(b"altered")
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    update.fetch(root, "country")
+
+    @patch.dict(os.environ, {"SAPICS_RELEASE_JSON": ""})
     def test_reject_changed_asset(self):
         def download(url, dest):
             if dest.suffix == ".json":

@@ -25,10 +25,20 @@ jobs:
         env:
           OPENIP_SYNC_KEY: ${{ secrets.OPENIP_SYNC_KEY || secrets.IPX_SYNC_KEY }}
         run: python3 scripts/update.py status
+      - name: Read the public sapics release with the job's read-only token
+        id: sapics
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Isolate the token from downloads. If unavailable, prepare still tries the public API.
+          if gh api --hostname github.com repos/sapics/ip-location-db/releases/tags/latest > "$RUNNER_TEMP/sapics-release.json"; then
+            echo "metadata=$RUNNER_TEMP/sapics-release.json" >> "$GITHUB_OUTPUT"
+          fi
       - name: Fetch and validate snapshots
         id: build
         env:
           GEO_DATE: ${{ steps.live.outputs.geo }}
+          SAPICS_RELEASE_JSON: ${{ steps.sapics.outputs.metadata }}
         run: python3 scripts/update.py prepare --geo-since "$GEO_DATE"
       - name: Publish only the datasets that passed validation
         if: ${{ !cancelled() && steps.live.outcome == 'success' && steps.build.outcome != 'skipped' }}

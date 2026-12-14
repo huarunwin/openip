@@ -98,9 +98,15 @@ def country_asset(release):
 def fetch(root, name, since=None):
     if name == "country":
         # Strictly fixed URLs. A release rollover between the two requests fails closed.
-        release = download(
-            "https://api.github.com/repos/sapics/ip-location-db/releases/tags/latest",
-            root / "release.json",
+        # Actions supplies only the metadata file, never a token or a download URL.
+        metadata = os.environ.get("SAPICS_RELEASE_JSON")
+        release = (
+            Path(metadata)
+            if metadata
+            else download(
+                "https://api.github.com/repos/sapics/ip-location-db/releases/tags/latest",
+                root / "release.json",
+            )
         )
         date, sha = country_asset(json.loads(release.read_bytes()))
         check_age(name, date)
