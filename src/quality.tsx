@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, Radio, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { Report } from '../worker/query.ts';
 import { withLiveEvidence } from '../shared/quality.ts';
@@ -108,8 +108,13 @@ export function Breakdown({
   const shared = ['anycast', 'cdn'].includes(category.type);
   const known = (code: string | null) => labelCountry(code ?? undefined, en);
   const na = t('资料不足', 'Insufficient evidence');
-  const date = v.country?.date;
-  const row = (label: string, source: string, n?: number) => (
+  const dated = (source: string, date: string) => (
+    <>
+      {source} · <time dateTime={date}>{date}</time>
+    </>
+  );
+  const primary = dated('DB-IP ' + known(g.primary), v.geo.date);
+  const row = (label: string, source: ReactNode, n?: number) => (
     <div className="bill-row">
       <div>
         <b>{label}</b>
@@ -140,41 +145,36 @@ export function Breakdown({
       <div className="bill">
         {row(
           t('地址名单', 'Address lists') + (r ? ' · ' + r.hits + t(' 份', ' hits') : ''),
-          'IPsum · ' + v.risk.date,
+          dated('IPsum', v.risk.date),
           r?.evidence,
         )}
         {row(
           t('同段其他地址', 'Other listed addresses') + (r ? ' · ' + r.neighbors + '/255' : ''),
-          'IPsum /24 · ' + v.risk.date,
+          dated('IPsum /24', v.risk.date),
           r?.nearby,
         )}
         {row(
           kindLabel(category.type, en),
           category.resolver
             ? t('公开解析服务地址 · ', 'Published resolver · ') + category.resolver
-            : 'OpenASN · ' + v.asn.date,
+            : dated('OpenASN', v.asn.date),
           r?.networkPenalty,
         )}
         {row(
           t('登记与定位', 'Registration vs. location'),
-          'RIR ' +
-            known(g.registry) +
-            ' · ' +
-            v.reg.date +
-            ' / DB-IP ' +
-            known(g.primary) +
-            ' · ' +
-            v.geo.date,
+          <>
+            {dated('RIR ' + known(g.registry), v.reg.date)} / {primary}
+          </>,
           g.crossRegion === null ? undefined : r?.registrationPenalty,
         )}
         {row(
           t('两库地区差异', 'Country discrepancy'),
-          'DB-IP ' +
-            known(g.primary) +
-            ' · ' +
-            v.geo.date +
-            ' / sapics ' +
-            (g.secondary ? known(g.secondary) + ' · ' + date : na),
+          <>
+            {primary} /{' '}
+            {g.secondary && v.country
+              ? dated('sapics ' + known(g.secondary), v.country.date)
+              : 'sapics ' + na}
+          </>,
           g.disagreement === null ? undefined : r?.locationPenalty,
         )}
         {report.v === 4 &&

@@ -103,6 +103,14 @@ try {
     await page.locator('dialog[open]').waitFor();
     assert.match(await page.locator('.bill').innerText(), /−15/);
     assert.equal(await page.locator('.breakdown .run-live').count(), 1);
+    const evidenceDates = await page.locator('.bill-row time').evaluateAll((dates) =>
+      dates.map((node) => ({
+        date: node.dateTime,
+        valid: node.dateTime === node.textContent && node.getClientRects().length === 1,
+      })),
+    );
+    assert.ok(evidenceDates.every((item) => item.valid));
+    assert.ok(evidenceDates.some((item) => item.date === eight.versions.country.date));
     assert.ok(await page.locator('dialog').evaluate((d) => d.scrollWidth <= d.clientWidth + 1));
     await page.keyboard.press('Escape');
     await page.locator('.meta button').click();
