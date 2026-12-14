@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { candidateRoute, privacy } from '../src/privacy.ts';
-import { speed, timing, webRTC } from '../src/measure.ts';
+import { candidateRoute, privacy, resolverNetworks } from '../src/privacy.ts';
+import { speed, timing, webRTC, connectivity, speedMB } from '../src/measure.ts';
+import { mapping } from '../src/ice.ts';
 import { snapshot } from '../src/snapshot.ts';
 import { stunSources } from '../shared/targets.ts';
 
@@ -149,17 +150,17 @@ test('each STUN peer is independent, only reflected IPs prove a reply, and priva
     },
   );
   const pending = webRTC(new AbortController().signal);
-  assert.equal(opened.length, 3);
-  assert.deepEqual(
-    opened,
-    stunSources.map(([, urls]) => [{ urls }]),
-  );
+  assert.equal(opened.length, 5);
+  assert.deepEqual(opened, [
+    ...stunSources.map(([, urls]) => [{ urls }]),
+    stunSources.map(([, urls]) => ({ urls })),
+  ]);
   const result = await pending;
-  assert.deepEqual(closed, [null, null, null]);
+  assert.deepEqual(closed, Array(5).fill(null));
   assert.deepEqual(result.ips, [page, other]);
   assert.deepEqual(
     result.sources.map((s) => s.ips),
-    [[], [], [other]],
+    [[], [], [other], []],
   );
   assert.equal(result.privateCount, 2);
   assert.equal(result.masked, true);
@@ -185,7 +186,7 @@ test('aborting WebRTC also closes peers stuck creating an offer', async (t) => {
   const pending = webRTC(controller.signal);
   controller.abort();
   await assert.rejects(pending, { name: 'AbortError' });
-  assert.equal(closed, 3);
+  assert.equal(closed, 5);
 });
 
 function mockSpeed(t, durations) {
@@ -240,3 +241,119 @@ test('slow rounds stop early and failed transfers never become zero speeds or pa
   assert.equal(result.upload, null);
   assert.equal(result.loss, null);
 });
+
+test('NAT needs two named STUN servers on the same visible UDP base', () => {
+  const origin = {
+    type: 'srflx',
+    protocol: 'udp',
+    component: 'rtp',
+    url: stunSources[0][1],
+    relatedAddress: '192.168.1.3',
+    relatedPort: 41724,
+    address: page,
+    port: 65200,
+  };
+  const peer = { ...origin, url: stunSources[3][1] };
+  assert.equal(mapping([origin, peer]).behavior, 'stable');
+  assert.equal(mapping([origin, { ...peer, port: 65201 }]).behavior, 'varies');
+  assert.equal(mapping([origin, { ...peer, address: other }]).behavior, 'varies');
+  for (const changes of [
+    { relatedPort: 0 },
+    { relatedPort: 41725 },
+    { relatedAddress: '0.0.0.0' },
+    { relatedAddress: '192.168.1.4' },
+    { component: 'rtcp' },
+    { protocol: 'tcp' },
+    { url: undefined },
+    { url: origin.url },
+    { url: 'stun:untrusted.invalid:3478' },
+    { port: 0 },
+    { type: 'host' },
+    { type: 'relay' },
+  ]) {
+    assert.equal(mapping([origin, { ...peer, address: other, ...changes }]).behavior, 'unknown');
+  }
+  assert.equal(mapping([origin, peer].map((c) => ({ ...c, component: null }))).behavior, 'unknown');
+  const masked = mapping([
+    { ...origin, relatedAddress: '0.0.0.0', relatedPort: 0 },
+    { ...peer, relatedAddress: '0.0.0.0', relatedPort: 0, address: other },
+  ]);
+  assert.deepEqual(masked, { behavior: 'unknown', multiple: true });
+});
+
+test('resolver summaries retain counts and region differences without grouping unknowns into named ASNs', () => {
+  const providers = resolverNetworks([
+    { asn: '15169', org: '', country: 'US' },
+    { asn: '15169', org: 'Google', country: 'CA' },
+    { org: 'Local', country: 'ZZ' },
+    { org: 'local', country: 'US' },
+    { org: '', country: '' },
+  ]);
+  assert.deepEqual(
+    providers.map((p) => [p.org, p.count, [...p.regions]]),
+    [
+      ['Google', 2, ['US', 'CA']],
+      ['Local', 2, ['US']],
+      ['', 1, []],
+    ],
+  );
+});
+
+test('only failed sites are retried once, Google uses its alternate resource and opaque replies count', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(url);
+    assert.equal(init.credentials, 'omit');
+    if (url === 'https://www.google.com/generate_204') throw new Error('blocked');
+    if (url.includes('github.com')) return { ok: false, status: 503 };
+    return { ok: false, type: 'opaque' };
+  });
+  const results = await connectivity(new AbortController().signal);
+  const google = results.find((r) => r.name === 'Google'),
+    github = results.find((r) => r.name === 'GitHub');
+  assert.equal(calls.length, 8);
+  assert.deepEqual(
+    calls.filter((url) => url.startsWith('https://www.google.com/')),
+    ['https://www.google.com/generate_204', 'https://www.google.com/robots.txt'],
+  );
+  assert.equal(calls.filter((url) => url.includes('youtube.com')).length, 1);
+  assert.equal(google.firstError, 'network');
+  assert.equal(google.fallback, true);
+  assert.equal(google.error, null);
+  assert.ok(google.ms !== null);
+  assert.equal(github.error, 'http');
+  assert.equal(github.ms, null);
+  assert.equal(calls.filter((url) => url.includes('github.com')).length, 2);
+});
+
+test('cancelling between requests prevents further connectivity probes', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    throw new Error('failed');
+  });
+  const controller = new AbortController();
+  const pending = connectivity(controller.signal);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(calls, 6);
+});
+for (const [plan, size, down, up] of [
+  ['equal', 8, 1, 1],
+  ['large', 24, 4, 2],
+]) {
+  test('speed payload budget and local history for ' + plan, async (t) => {
+    const requests = mockSpeed(t, Array(16).fill(200));
+    const result = await speed(new AbortController().signal, undefined, plan);
+    assert.deepEqual(requests, [
+      ...Array(8).fill(0),
+      ...Array(4).fill(down * 1e6),
+      ...Array(4).fill(up * 1e6),
+    ]);
+    assert.equal(speedMB(plan), size);
+    assert.equal(result.plan, plan);
+    assert.equal(snapshot(own, { speed: result }, {}).values.speedPlan, size + ' MB');
+    assert.equal(snapshot({ ...own, self: false }, { speed: result }, {}).values.speedPlan, undefined);
+  });
+}

@@ -969,8 +969,8 @@ function App() {
                 </p>
                 <p>
                   {t(
-                    '每项有效 DNSBL 命中再扣 12，一项命中最高 65 分，两项最高 40 分。最低 0 分。未启动、超时或失效的来源不计。',
-                    'Each verified DNSBL listing costs 12. Cap at 65 for one or 40 for two. Minimum 0. Missing or failed results have no effect.',
+                    '每项有效 DNSBL 命中再扣 12，一项命中最高 65 分，两项及以上最高 40 分。最低 0 分。未启动、超时或失效的来源不计。',
+                    'Each verified DNSBL listing costs 12. Cap at 65 for one or 40 for two or more. Minimum 0. Missing or failed results have no effect.',
                   )}
                 </p>
                 <p className="project-links">
@@ -979,6 +979,13 @@ function App() {
                   </a>
                   <a href="https://dronebl.org/docs/howtouse" target="_blank" rel="noopener noreferrer">
                     DroneBL
+                  </a>
+                  <a
+                    href="https://www.blocklist.de/en/rbldns.html"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Blocklist.de
                   </a>
                   <a
                     href={repositoryUrl + '/blob/main/shared/quality.ts'}
@@ -1006,14 +1013,14 @@ function App() {
               </p>
               <p>
                 {t(
-                  '默认对照本站 DB-IP 和 sapics 快照，不外发目标。手动核验实时黑名单时，Cloudflare DNS、SpamCop 和 DroneBL 可看到反向查询地址。仅在启动多库对照后，浏览器才把待查地址发给 ipwho.is 和 ipapi.is。本地开发预览通过 huarun.win 获取出口 IP。',
-                  'Default DB-IP and sapics lookups stay on site. Live list checks send the reversed address via Cloudflare DNS to SpamCop and DroneBL. Starting a comparison sends the address to ipwho.is and ipapi.is. Local development previews use huarun.win to detect the public IP.',
+                  '默认对照本站 DB-IP 和 sapics 快照，不外发目标。手动核验实时黑名单时，Cloudflare DNS、SpamCop、DroneBL 和 Blocklist.de 可看到反向查询地址。仅在启动多库对照后，浏览器才把待查地址发给 ipwho.is 和 ipapi.is。本地开发预览通过 huarun.win 获取出口 IP。',
+                  'Default DB-IP and sapics lookups stay on site. Live list checks send the reversed address via Cloudflare DNS to SpamCop, DroneBL and Blocklist.de. Starting a comparison sends the address to ipwho.is and ipapi.is. Local development previews use huarun.win to detect the public IP.',
                 )}
               </p>
               <p>
                 {t(
-                  '网络检测只在手动启动后连接所列服务。Cloudflare、Google 和 Twilio 的 STUN 服务可能看到网页出口以外的公网地址。DNS 测试会观测递归解析器。隐私分在浏览器计算，不上传 WebRTC 候选地址。',
-                  'Tests contact listed services on demand. Cloudflare, Google and Twilio STUN can see public IPs other than your web exit. DNS tests observe resolvers. Privacy scoring runs locally. WebRTC candidates are not sent to OpenIP.',
+                  '网络检测只在手动启动后连接所列服务。Cloudflare、Google、Twilio 和 BlackBerry 的 STUN 服务可能看到网页出口以外的公网地址。DNS 测试会观测递归解析器。隐私分在浏览器计算，不上传 WebRTC 候选地址。',
+                  'Tests contact listed services on demand. Cloudflare, Google, Twilio and BlackBerry STUN can see public IPs other than your web exit. DNS tests observe resolvers. Privacy scoring runs locally. WebRTC candidates are not sent to OpenIP.',
                 )}
               </p>
               <p>

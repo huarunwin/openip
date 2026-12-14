@@ -1,16 +1,10 @@
-import {
-  dnsId,
-  dnsZone,
-  echoURL,
-  probes,
-  speedOrigin,
-  stunSources,
-  websites,
-} from '../shared/targets.ts';
-import ipaddr from 'ipaddr.js';
+import { dnsId, dnsZone, echoURL, probes, speedOrigin, websites } from '../shared/targets.ts';
+import { webRTC } from './ice.ts';
 import { parseAddress } from '../worker/query.ts';
 import type { Resolver } from '../worker/dns.ts';
 import { cleanRequest, post } from './client.ts';
+
+export { webRTC };
 
 export const deadline = (signal: AbortSignal, ms: number) =>
   AbortSignal.any([signal, AbortSignal.timeout(ms)]);
@@ -65,81 +59,38 @@ export async function resolvers(signal: AbortSignal) {
   return first.lookups < hosts.length ? read() : first;
 }
 
-async function collectIce(url: string, signal: AbortSignal, observe: (c: RTCIceCandidate) => void) {
-  const peer = new RTCPeerConnection({ iceServers: [{ urls: url }] });
-  const until = deadline(signal, 6500);
+export type ProbeError = 'timeout' | 'network' | 'http';
+async function probe(
+  url: string,
+  signal: AbortSignal,
+): Promise<{ ms: number | null; error: ProbeError | null }> {
+  signal.throwIfAborted();
+  const until = deadline(signal, 4200);
+  const start = performance.now();
   try {
-    peer.createDataChannel('openip');
-    await new Promise<void>((resolve) => {
-      const finish = () => {
-        until.removeEventListener('abort', finish);
-        resolve();
-      };
-      peer.onicecandidate = ({ candidate }) => (candidate ? observe(candidate) : finish());
-      until.addEventListener('abort', finish, { once: true });
-      Promise.resolve(peer.createOffer())
-        .then((offer) => {
-          if (!until.aborted) return peer.setLocalDescription(offer);
-        })
-        .catch(finish);
+    const response = await fetch(url, {
+      ...cleanRequest,
+      mode: 'no-cors',
+      redirect: 'follow',
+      signal: until,
     });
-  } finally {
-    peer.onicecandidate = null;
-    peer.close();
+    if (response.type === 'opaque' || response.ok)
+      return { ms: Math.round(performance.now() - start), error: null };
+    return { ms: null, error: 'http' };
+  } catch {
+    signal.throwIfAborted();
+    return { ms: null, error: until.aborted ? 'timeout' : 'network' };
   }
-}
-
-// A separate peer for each server keeps candidates attributable to their source.
-export async function webRTC(signal: AbortSignal) {
-  signal.throwIfAborted();
-  const visible = new Set<string>(),
-    local = new Set<string>();
-  let masked = false;
-  const sources = await Promise.all(
-    stunSources.map(async ([name, url]) => {
-      const reflected = new Set<string>();
-      try {
-        await collectIce(url, signal, (candidate) => {
-          const value = candidate.address || candidate.candidate?.split(' ')[4] || '';
-          const ip = parseAddress(value);
-          if (ip) {
-            visible.add(ip.ip);
-            // Even a public host candidate does not prove the STUN server responded.
-            if (candidate.type === 'srflx') reflected.add(ip.ip);
-          } else if (/\.local\.?$/i.test(value)) masked = true;
-          else if (candidate.type === 'host' && ipaddr.isValid(value)) {
-            const a = ipaddr.process(value);
-            if (['linkLocal', 'private', 'uniqueLocal', 'carrierGradeNat'].includes(a.range()))
-              local.add(a.toString());
-          }
-        });
-      } catch {
-        // Disabled or unavailable peers leave the other sources intact.
-      }
-      return { name, ips: [...reflected] };
-    }),
-  );
-  signal.throwIfAborted();
-  return { ips: [...visible], privateCount: local.size, masked, sources };
 }
 
 export async function connectivity(signal: AbortSignal) {
   return Promise.all(
-    websites.map(async ([name, url]) => {
-      const start = performance.now();
-      try {
-        const response = await fetch(url, {
-          ...cleanRequest,
-          mode: 'no-cors',
-          redirect: 'follow',
-          signal: deadline(signal, 6000),
-        });
-        if (response.type === 'opaque' || response.ok)
-          return { name, ms: Math.round(performance.now() - start) };
-      } catch {
-        signal.throwIfAborted();
-      }
-      return { name, ms: null };
+    websites.map(async ([name, url, fallback]) => {
+      const first = await probe(url, signal);
+      if (!first.error) return { name, ...first, firstError: null, fallback: false };
+      await pause(200);
+      const retry = await probe(fallback ?? url, signal);
+      return { name, ...retry, firstError: first.error, fallback: !!fallback };
     }),
   );
 }
@@ -174,11 +125,21 @@ async function transfer(bytes: number, up: boolean, signal: AbortSignal) {
   return Math.max(0.1, performance.now() - start);
 }
 
+// Payload limits, in decimal bytes. The selected profile is held only in this tab.
+export const speedPlans = {
+  light: { download: 1_250_000, upload: 500_000 },
+  equal: { download: 1_000_000, upload: 1_000_000 },
+  large: { download: 4_000_000, upload: 2_000_000 },
+} as const;
+export type SpeedPlan = keyof typeof speedPlans;
+export const speedMB = (plan: SpeedPlan) =>
+  (4 * (speedPlans[plan].download + speedPlans[plan].upload)) / 1_000_000;
 export type SpeedPhase = 'latency' | 'download' | 'upload' | 'loss';
 export type Progress = (phase: SpeedPhase, round: number) => void;
 async function bandwidth(bytes: number, up: boolean, signal: AbortSignal, progress?: Progress) {
   const rates: number[] = [];
   for (let i = 1; i <= 4; i++) {
+    signal.throwIfAborted();
     progress?.(up ? 'upload' : 'download', i);
     try {
       const ms = await transfer(bytes, up, signal);
@@ -267,7 +228,8 @@ export async function packetLoss(signal: AbortSignal) {
   }
 }
 
-export async function speed(signal: AbortSignal, progress?: Progress) {
+export async function speed(signal: AbortSignal, progress?: Progress, plan: SpeedPlan = 'light') {
+  const { download, upload } = speedPlans[plan];
   const samples: number[] = [];
   for (let i = 0; i < 8; i++) {
     signal.throwIfAborted();
@@ -279,13 +241,14 @@ export async function speed(signal: AbortSignal, progress?: Progress) {
       signal.throwIfAborted();
     }
   }
-  const down = await bandwidth(1_250_000, false, signal, progress);
-  const up = await bandwidth(500_000, true, signal, progress);
+  const down = await bandwidth(download, false, signal, progress);
+  const up = await bandwidth(upload, true, signal, progress);
   progress?.('loss', 1);
   const loss = await packetLoss(signal).catch(() => null);
   signal.throwIfAborted();
   return {
     ...timing(samples),
+    plan,
     samples: samples.length,
     download: down.median,
     upload: up.median,

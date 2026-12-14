@@ -41,10 +41,11 @@ test('missing country evidence cannot match, disagree or incur a geographic pena
 });
 test('live penalties and ceilings respect floor and do not upgrade a low score', () => {
   assert.deepEqual(
-    [0, 1, 2].map((n) => withLiveEvidence(100, n).score),
-    [100, 65, 40],
+    [0, 1, 2, 3].map((n) => withLiveEvidence(100, n).score),
+    [100, 65, 40, 40],
   );
   assert.equal(withLiveEvidence(50, 1).score, 38);
+  assert.deepEqual(withLiveEvidence(50, 3), { deduction: 36, ceiling: 40, score: 14 });
   assert.equal(withLiveEvidence(8, 2).score, 0);
 });
 function resolver(t, mode) {
@@ -58,18 +59,48 @@ function resolver(t, mode) {
     calls.push(name);
     const zone = name.split('.').slice(4).join('.');
     const spam = zone === 'bl.spamcop.net';
+    const block = zone === 'bl.blocklist.de';
+    const txt = u.searchParams.get('type') === 'TXT';
     const negative = name.startsWith('1.0.0.127.');
     const test = name.startsWith('2.0.0.127.');
     if (mode === 'offline') throw new Error('unavailable');
     const result = {
       TC: false,
-      Question: [{ name, type: 1 }],
+      Question: [{ name, type: txt ? 16 : 1 }],
+      RD: true,
+      RA: true,
       Status: 3,
       Authority: [{ name: zone, type: 6 }],
     };
     if (test || mode === 'wildcard' || (!negative && spam)) {
       result.Status = 0;
-      result.Answer = [{ name, type: 1, data: spam ? '127.0.0.2' : '127.0.0.1' }];
+      result.Answer = [
+        {
+          name,
+          type: txt ? 16 : 1,
+          data: txt
+            ? '"Infected System, see http://www.blocklist.de/en/view.html?ip=127.0.0.2"'
+            : spam || block
+              ? '127.0.0.2'
+              : '127.0.0.1',
+        },
+      ];
+    }
+    if (block) {
+      if (mode === 'bad-txt' && txt) result.Answer[0].data = 'other provider';
+      if (mode === 'missing-ra') result.RA = false;
+      if (!test && !negative && mode === 'listed-block') {
+        result.Status = 0;
+        result.Answer = [
+          { name, type: 1, data: '127.0.0.14' },
+          { name, type: 1, data: '127.0.0.9' },
+        ];
+      }
+      if (!test && !negative && mode === 'bad-code') {
+        result.Status = 0;
+        result.Answer = [{ name, type: 1, data: '127.255.255.254' }];
+      }
+      delete result.Authority;
     }
     if (mode === 'disabled' && test) result.Status = 2;
     if (!test && !negative) {
@@ -91,10 +122,10 @@ test('live DNSBL runs positive/negative controls, uses the reversed public IP an
   const live = await checkBlocklists('8.8.4.4', signal);
   assert.deepEqual(
     live.results.map((r) => r.status),
-    ['listed', 'clear'],
+    ['listed', 'clear', 'clear'],
   );
-  assert.equal(calls.length, 6);
-  assert.equal(calls.filter((q) => q.startsWith('4.4.8.8.')).length, 2);
+  assert.equal(calls.length, 10);
+  assert.equal(calls.filter((q) => q.startsWith('4.4.8.8.')).length, 3);
   const r = {
     ip: '8.8.4.4',
     self: false,
@@ -122,11 +153,25 @@ for (const mode of [
     assert.deepEqual(
       live.results.map((r) => r.status),
       mode === 'blocked'
-        ? ['unknown', 'clear']
+        ? ['unknown', 'clear', 'clear']
         : mode === 'no-authority'
-          ? ['listed', 'unknown']
-          : ['unknown', 'unknown'],
+          ? ['listed', 'unknown', 'clear']
+          : ['unknown', 'unknown', 'unknown'],
     );
-    if (['offline', 'wildcard', 'disabled'].includes(mode)) assert.equal(calls.length, 4);
+    if (['offline', 'wildcard', 'disabled'].includes(mode)) assert.equal(calls.length, 7);
+  });
+}
+
+for (const mode of ['bad-txt', 'missing-ra', 'bad-code', 'listed-block']) {
+  test('Blocklist.de validates provider, response and code: ' + mode, async (t) => {
+    const calls = resolver(t, mode);
+    const live = await checkBlocklists('8.8.4.4', new AbortController().signal);
+    const hit = mode === 'listed-block';
+    assert.deepEqual(live.results[2], { name: 'Blocklist.de', status: hit ? 'listed' : 'unknown' });
+    assert.equal(calls.includes('4.4.8.8.bl.blocklist.de'), !['bad-txt', 'missing-ra'].includes(mode));
+    assert.equal(
+      withLiveEvidence(100, live.results.filter((r) => r.status === 'listed').length).score,
+      hit ? 40 : 65,
+    );
   });
 }

@@ -100,6 +100,7 @@ const timing: Partial<Record<Field, TestName>> = {
   dns: 'resolvers',
   rtc: 'webRTC',
   sites: 'connectivity',
+  speedPlan: 'speed',
   download: 'speed',
 };
 export function HistoryPage({
@@ -136,6 +137,7 @@ export function HistoryPage({
     dns: 'DNS',
     rtc: 'WebRTC',
     sites: t('连通性', 'Connectivity'),
+    speedPlan: t('测速档位', 'Test size'),
     download: t('下载', 'Download'),
     upload: t('上传', 'Upload'),
     latency: t('延迟', 'Latency'),

@@ -45,7 +45,7 @@ export function useLiveChecks(report: Report | null) {
 type Checks = ReturnType<typeof useLiveChecks>;
 
 export function LivePanel({ checks, t, en }: { checks: Checks; t: T; en: boolean }) {
-  const { live, active, start } = checks;
+  const { live, active, start, extra } = checks;
   return (
     <section className="live-check">
       <div className="strip-title">
@@ -61,8 +61,8 @@ export function LivePanel({ checks, t, en }: { checks: Checks; t: T; en: boolean
       </div>
       <p>
         {t(
-          '仅在点击后，通过 Cloudflare DNS 将此 IPv4 的反向地址发往 SpamCop 和 DroneBL。',
-          'On click, Cloudflare DNS sends the reversed IPv4 address to SpamCop and DroneBL.',
+          '点击后，Cloudflare DNS 会将反向 IPv4 地址发往 SpamCop（垃圾邮件）、DroneBL（滥用来源）和 Blocklist.de（近期攻击报告）。',
+          'On click, Cloudflare DNS sends the reversed IPv4 address to SpamCop (spam), DroneBL (abuse) and Blocklist.de (recent attack reports).',
         )}
       </p>
       {live && (
@@ -83,9 +83,27 @@ export function LivePanel({ checks, t, en }: { checks: Checks; t: T; en: boolean
             </span>
           ))}
           <small>
-            {new Date(live.at).toLocaleTimeString(en ? 'en-GB' : 'zh-CN')} · {checks.valid}/2{' '}
-            {t('来源可用', 'available')}
+            {new Date(live.at).toLocaleTimeString(en ? 'en-GB' : 'zh-CN')} · {checks.valid}/
+            {live.results.length} {t('来源可用', 'available')}
           </small>
+          {checks.valid < live.results.length && (
+            <small>
+              {t(
+                '未能核验的名单不参与扣分，也不算未命中。',
+                'Unavailable sources are excluded from both scoring and negative results.',
+              )}
+            </small>
+          )}
+          {extra && checks.hits > 0 && (
+            <small>
+              {t('实时命中扣 ', 'Live listings −')}
+              {extra.deduction}
+              {t(' 分，最高 ', ' points, cap ')}
+              {extra.ceiling}
+              {t('，核验后 ', ' · adjusted ')}
+              {extra.score} / 100
+            </small>
+          )}
         </div>
       )}
     </section>
@@ -181,7 +199,13 @@ export function Breakdown({
           row(
             t('实时黑名单', 'Live blocklists'),
             live
-              ? hits + t(' 项命中 · ', ' hits · ') + valid + '/2 ' + t('可用', 'available')
+              ? hits +
+                  t(' 项命中 · ', ' hits · ') +
+                  valid +
+                  '/' +
+                  live.results.length +
+                  ' ' +
+                  t('可用', 'available')
               : t('未启动', 'Not run'),
             extra?.deduction,
           )}
@@ -192,6 +216,14 @@ export function Breakdown({
           </div>
         )}
       </div>
+      {(hits > 0 || (r && r.hits > 0)) && (
+        <p className="note">
+          {t(
+            'IPsum 提供汇总次数，可能与实时名单重合。命中记录不代表独立事件，也不能确认当前用户有违规行为。',
+            'IPsum counts can overlap with live sources. A listing does not establish who was responsible.',
+          )}
+        </p>
+      )}
       {shared && (
         <p>
           {t(

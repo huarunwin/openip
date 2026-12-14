@@ -26,13 +26,17 @@ import {
 import { getCountriesForTimezone } from 'countries-and-timezones';
 import { countries } from 'countries-list';
 import { queryIP, labelCountry, type T } from './client.ts';
-import { privacy, candidateRoute } from './privacy.ts';
+import { privacy, candidateRoute, resolverNetworks } from './privacy.ts';
 import { PrivacySummary } from './privacy-ui.tsx';
 import {
   deadline,
   measurements,
   sameFamily,
   privacyTests,
+  speedPlans,
+  speedMB,
+  type SpeedPlan,
+  type ProbeError,
   type SpeedPhase,
   type Measurements,
   type TestName,
@@ -47,6 +51,7 @@ export function useDiagnostics(own: Report | null, refresh: (report: Report | nu
   const [busy, setBusy] = useState<TestName[]>([]);
   const [failed, setFailed] = useState<TestName[]>([]);
   const [stamp, setStamp] = useState<Partial<Record<TestName, number>>>({});
+  const [plan, setPlan] = useState<SpeedPlan>('light');
   const [stage, setStage] = useState<{ phase: SpeedPhase; round: number } | null>(null);
   const active = useRef<AbortController | null>(null);
   const baseline = useRef(own?.ip);
@@ -106,9 +111,13 @@ export function useDiagnostics(own: Report | null, refresh: (report: Report | nu
         try {
           const result =
             k === 'speed'
-              ? await measurements.speed(signal, (phase, round) => {
-                  if (!signal.aborted) setStage({ phase, round });
-                })
+              ? await measurements.speed(
+                  signal,
+                  (phase, round) => {
+                    if (!signal.aborted) setStage({ phase, round });
+                  },
+                  plan,
+                )
               : await measurements[k](signal);
           if (!signal.aborted) {
             setData((prev) => ({ ...prev, [k]: result }));
@@ -129,7 +138,19 @@ export function useDiagnostics(own: Report | null, refresh: (report: Report | nu
     setBusy([]);
   }
   const checking = privacyTests.some((k) => busy.includes(k));
-  return { data, stamp, busy, failed, run, stop, stage, checking, assessment: privacy(own, data) };
+  return {
+    data,
+    stamp,
+    busy,
+    failed,
+    run,
+    stop,
+    stage,
+    plan,
+    setPlan,
+    checking,
+    assessment: privacy(own, data),
+  };
 }
 type Runner = ReturnType<typeof useDiagnostics>;
 
@@ -233,7 +254,46 @@ export function Diagnostics({
   t: T;
   en: boolean;
 }) {
-  const { data, busy, failed, stamp, stop, run, stage, assessment, checking } = runner;
+  const { data, busy, failed, stamp, stop, run, stage, plan, setPlan, assessment, checking } = runner;
+  const profileNames: Record<SpeedPlan, string> = {
+    light: t('轻量', 'Light'),
+    equal: t('对照', 'Equal'),
+    large: t('大文件', 'Large'),
+  };
+  const profile = speedPlans[plan];
+  const speedPicker = (
+    <fieldset className="speed-plans" disabled={busy.length > 0}>
+      <legend className="sr">{t('选择测速流量', 'Select test payload')}</legend>
+      <div>
+        {(Object.keys(speedPlans) as SpeedPlan[]).map((key) => (
+          <button type="button" key={key} aria-pressed={plan === key} onClick={() => setPlan(key)}>
+            {profileNames[key]} <small>{speedMB(key)} MB</small>
+          </button>
+        ))}
+      </div>
+      <p className="note">
+        {t('每轮下载 ', 'Per round ↓ ')}
+        {profile.download / 1e6} MB{t('，上传 ', ' · ↑ ')}
+        {profile.upload / 1e6} MB
+        {t('，最多 4 轮。流量另计协议开销。', ' · up to 4 rounds plus protocol overhead.')}
+      </p>
+    </fieldset>
+  );
+  const failure: Record<ProbeError, string> = {
+    timeout: t('超时', 'Timed out'),
+    network: t('网络错误或被拦截', 'Network error or blocked'),
+    http: t('HTTP 错误', 'HTTP error'),
+  };
+  function retryNote(first: ProbeError, last: ProbeError | null, fallback: boolean) {
+    if (!last)
+      return (
+        failure[first] +
+        ' · ' +
+        (fallback ? t('备用资源响应', 'Fallback replied') : t('重试成功', 'Retry succeeded'))
+      );
+    if (fallback) return failure[first] + t(' → 备用资源', ' → Fallback · ') + failure[last];
+    return first === last ? failure[last] + ' × 2' : failure[first] + ' → ' + failure[last];
+  }
   const phase =
     stage &&
     {
@@ -339,6 +399,7 @@ export function Diagnostics({
             <p className="note">{description}</p>
             {control}
           </div>
+          {id === 'speed' && speedPicker}
           {result}
         </details>
       );
@@ -351,6 +412,7 @@ export function Diagnostics({
           {control}
         </h2>
         <p className="note">{description}</p>
+        {id === 'speed' && speedPicker}
         {result}
       </section>
     );
@@ -390,8 +452,8 @@ export function Diagnostics({
           <p className="note">
             {inline
               ? t(
-                  '一键检测本机隐私和连通性。会连接 ipify、icanhazip、dnsleak.dev、Cloudflare、Google、Twilio STUN 及下列网站。测速单独启动。',
-                  'Checks privacy and connectivity using ipify, icanhazip, dnsleak.dev, Cloudflare, Google and Twilio STUN and the listed sites. Speed runs separately.',
+                  '一键检测本机隐私和连通性。会连接 ipify、icanhazip、dnsleak.dev、Cloudflare、Google、Twilio、BlackBerry STUN 及下列网站。测速单独启动。',
+                  'Checks privacy and connectivity using ipify, icanhazip, dnsleak.dev, Cloudflare, Google, Twilio and BlackBerry STUN and the listed sites. Speed runs separately.',
                 )
               : t(
                   '检测当前浏览器的出口、DNS、WebRTC 和网站连通性，会连接下列服务。网速测试单独启动。',
@@ -471,6 +533,47 @@ export function Diagnostics({
                 )}
               </p>
             )}
+            {!!resolvers.resolvers.length && (
+              <div className="dns-summary">
+                <h3>{t('解析器所属网络', 'Resolver networks')}</h3>
+                <ul>
+                  {resolverNetworks(resolvers.resolvers).map((g) => (
+                    <li key={g.asn ? 'as:' + g.asn : 'org:' + g.org}>
+                      <div>
+                        <b>{g.org || (g.asn ? 'AS' + g.asn : t('网络未知', 'Unknown network'))}</b>
+                        <small>
+                          {[
+                            g.org && g.asn ? 'AS' + g.asn : '',
+                            ...[...g.regions].map((cc) => labelCountry(cc, en)),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </small>
+                      </div>
+                      <span>{g.count} IP</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="note">
+                  {otherRegions
+                    ? t(
+                        '若预期只用指定 DNS，请核对上方网络。跨区调度也可能造成差异，单凭地区不能确认泄露。',
+                        'Check for unexpected networks. Cross-region routing alone cannot establish a DNS leak.',
+                      )
+                    : resolvers.truncated ||
+                        resolvers.lookups < 12 ||
+                        resolvers.resolvers.some((r) => !r.country)
+                      ? t(
+                          '观测不完整，无法排除其他解析器。',
+                          'Partial results. Other resolvers may be present.',
+                        )
+                      : t(
+                          '网络信息来自解析器，无法据此确定你的接入运营商。',
+                          'Resolver networks may differ from your access provider.',
+                        )}
+                </p>
+              </div>
+            )}
             {!resolvers.resolvers.length ? (
               <p className="note">
                 {t('未取得解析器地址，无法判断。', 'No resolver address observed. Inconclusive.')}
@@ -497,8 +600,8 @@ export function Diagnostics({
         ShieldCheck,
         t('WebRTC 泄露检测', 'WebRTC leak test'),
         t(
-          '分别连接 Cloudflare、Google 和 Twilio STUN，对照同轮同协议网页出口。无需摄像头或麦克风。',
-          'Uses Cloudflare, Google and Twilio STUN separately. Compares same-family exits without camera or microphone access.',
+          '连接 Cloudflare、Google、Twilio 和 BlackBerry STUN，对照同协议出口。另用同一连接观察 NAT 映射。无需摄像头或麦克风。',
+          'Compares same-family exits via Cloudflare, Google, Twilio and BlackBerry STUN. One shared connection checks NAT mappings without camera or microphone access.',
         ),
         !webRTC ? (
           <div className="results">
@@ -507,6 +610,7 @@ export function Diagnostics({
             </CheckRow>
             <CheckRow label={t('局域网候选数', 'Local candidates')}>—</CheckRow>
             <CheckRow label="mDNS">—</CheckRow>
+            <CheckRow label={t('NAT 映射', 'NAT mapping')}>—</CheckRow>
           </div>
         ) : (
           <div className="results">
@@ -527,7 +631,12 @@ export function Diagnostics({
                 <CheckRow
                   key={ip}
                   label={ip}
-                  hint={sources || t('本机候选', 'Host candidate')}
+                  hint={
+                    sources ||
+                    (webRTC.joint.includes(ip)
+                      ? t('联合 STUN 探测', 'Combined STUN check')
+                      : t('本机候选', 'Host candidate'))
+                  }
                   good={route === 'extra' ? false : route === 'page' || route === 'probe' ? true : null}
                 >
                   {label}
@@ -543,6 +652,31 @@ export function Diagnostics({
                 )}
               </p>
             )}
+            <CheckRow
+              label={t('NAT 映射', 'NAT mapping')}
+              hint={
+                webRTC.nat.behavior === 'unknown'
+                  ? webRTC.nat.multiple
+                    ? t(
+                        '联合探测看到多个公网地址，缺少可比的本地端点。',
+                        'Multiple public addresses but insufficient local endpoint data.',
+                      )
+                    : t(
+                        '同一本地端点的映射样本不足。',
+                        'Not enough mappings from the same local endpoint.',
+                      )
+                  : t(
+                      '仅比较同一 UDP 端点。未测试入站过滤，无法判定完整 NAT 类型。',
+                      'Same UDP endpoint only. Inbound filtering and full NAT type are unknown.',
+                    )
+              }
+            >
+              {webRTC.nat.behavior === 'stable'
+                ? t('映射一致', 'Stable mapping')
+                : webRTC.nat.behavior === 'varies'
+                  ? t('映射随目标变化', 'Mapping varies')
+                  : t('无法判定', 'Unknown')}
+            </CheckRow>
             <CheckRow
               label={t('STUN 返回公网地址', 'STUN responses')}
               hint={
@@ -572,16 +706,26 @@ export function Diagnostics({
         Network,
         t('网站连通性', 'Site connectivity'),
         t(
-          '请求下列站点的轻量资源。耗时包含连接建立，跨域响应不代表登录或服务可用。',
-          'Light requests include connection setup. Cross-origin responses do not verify sign-in or service access.',
+          '首次请求失败时重试一次，Google 重试使用同域备用资源。显示成功请求的耗时。收到响应不保证服务可用。',
+          'Retries once on failure, using another path on Google. Shows the successful request time. A response does not confirm service access.',
         ),
         <div className="site-grid">
-          {(connectivity ?? websites.map(([name]) => ({ name, ms: null }))).map((row) => (
+          {(
+            connectivity ??
+            websites.map(([name]) => ({
+              name,
+              ms: null,
+              firstError: null,
+              error: null,
+              fallback: false,
+            }))
+          ).map((row) => (
             <div key={row.name}>
               <strong>{row.name}</strong>
               <span className={!connectivity ? '' : row.ms === null ? 'caution' : 'positive'}>
                 {!connectivity ? '—' : row.ms === null ? t('未响应', 'No response') : ms(row.ms)}
               </span>
+              {row.firstError && <small>{retryNote(row.firstError, row.error, row.fallback)}</small>}
             </div>
           ))}
         </div>,
@@ -591,10 +735,22 @@ export function Diagnostics({
         Gauge,
         t('网络测速', 'Speed test'),
         t(
-          'Cloudflare 小文件测速，最多 7 MB。上下行各取最多 4 轮的中位数。向 echo.webtransport.day 验证回声后，以 20 个 QUIC 数据报估算往返丢包。',
-          'Cloudflare small transfers, up to 7 MB. Median of up to 4 rounds per direction. Tests 20 QUIC datagrams after confirming echo.webtransport.day responds.',
+          'Cloudflare 上下行取中位数。向 echo.webtransport.day 确认回声后，以 20 个 QUIC 数据报估算往返丢包。',
+          'Median Cloudflare transfer rates. Tests 20 QUIC datagrams after confirming echo.webtransport.day responds.',
         ),
         <>
+          {speed && (
+            <p className="speed-caption">
+              {t('上次测速', 'Last test')} · {profileNames[speed.plan]} {speedMB(speed.plan)} MB
+              {speed.down.samples < 2 || speed.up.samples < 2
+                ? t(' · 有效样本不足', ' · Too few samples')
+                : [speed.down, speed.up].some(
+                      (d) => d.min !== null && d.max !== null && d.max > 2 * d.min,
+                    )
+                  ? t(' · 波动较大，建议复测', ' · Highly variable, try again')
+                  : ''}
+            </p>
+          )}
           <div className="speed-grid">
             <div>
               <span>

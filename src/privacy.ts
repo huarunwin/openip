@@ -1,6 +1,26 @@
 import type { Report } from '../worker/query.ts';
 import { sameFamily, type Measurements } from './measure.ts';
 
+// Prefer ASN. Labels may vary for resolvers in the same network.
+export function resolverNetworks(rows: NonNullable<Measurements['resolvers']>['resolvers']) {
+  type Network = { asn: string; org: string; count: number; regions: Set<string> };
+  const groups = new Map<string, Network>();
+  for (const row of rows) {
+    const org = row.org?.trim() ?? '';
+    const asn = row.asn || '';
+    const key = asn ? 'as:' + asn : 'org:' + org.toLowerCase();
+    const group = groups.get(key) ?? { asn, org, count: 0, regions: new Set<string>() };
+    group.org ||= org;
+    group.count++;
+    if (knownCountry(row.country)) group.regions.add(row.country);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count);
+}
+function knownCountry(code: string) {
+  return !!code && /^[A-Z]{2}$/.test(code) && !['ZZ', 'XX', 'EU', 'AP'].includes(code);
+}
+
 type Baseline = Pick<Report, 'ip' | 'self' | 'geography'>;
 export function candidateRoute(ip: string, own: string | undefined, exits: Measurements['exits']) {
   const page = sameFamily(ip, own ? [own] : []);
@@ -31,13 +51,9 @@ export function privacy(own: Baseline | null, data: Measurements) {
   const independent = !!page && sameFamily(page, probes) !== null;
   const ipv6 = ips.some((ip) => ip.includes(':'));
   const regions = [baseline?.geography?.primary, baseline?.geography?.secondary].filter(Boolean);
-  const located =
-    dns?.resolvers.filter((r) => r.country && !['ZZ', 'XX', 'EU', 'AP'].includes(r.country)) ?? [];
+  const located = dns?.resolvers.filter((r) => knownCountry(r.country)) ?? [];
   const different = (country: string) =>
-    !!regions.length &&
-    !!country &&
-    !['ZZ', 'XX', 'EU', 'AP'].includes(country) &&
-    !regions.includes(country);
+    !!regions.length && knownCountry(country) && !regions.includes(country);
   const offRegion = located.filter((r) => different(r.country)).length;
   const publicRoutes = rtc?.ips.map((ip) => candidateRoute(ip, page, exits)) ?? [];
   const extra = publicRoutes.includes('extra');

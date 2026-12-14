@@ -81,14 +81,31 @@ export async function checkExperience(browser, endpoint) {
       const name = u.searchParams.get('name'),
         zone = name.split('.').slice(4).join('.');
       const spam = zone === 'bl.spamcop.net';
+      const block = zone === 'bl.blocklist.de';
+      const txt = u.searchParams.get('type') === 'TXT';
       const listed = name.startsWith('2.0.0.127.') || (name.startsWith('8.8.8.8.') && spam);
       return route.fulfill({
         headers: cors,
         json: {
-          Question: [{ name, type: 1 }],
+          Question: [{ name, type: txt ? 16 : 1 }],
           TC: false,
           ...(listed
-            ? { Status: 0, Answer: [{ name, type: 1, data: spam ? '127.0.0.2' : '127.0.0.1' }] }
+            ? {
+                Status: 0,
+                Answer: [
+                  {
+                    name,
+                    type: txt ? 16 : 1,
+                    data: txt
+                      ? 'http://www.blocklist.de/en/view.html?ip=127.0.0.2'
+                      : block
+                        ? '127.0.0.15'
+                        : spam
+                          ? '127.0.0.2'
+                          : '127.0.0.1',
+                  },
+                ],
+              }
             : { Status: 3, Authority: [{ name: zone, type: 6 }] }),
         },
       });
@@ -132,6 +149,7 @@ export async function checkExperience(browser, endpoint) {
             : exit,
       });
     if (u.hostname.endsWith('.t.dnsleak.dev')) return route.abort();
+    if (req.url() === 'https://www.google.com/generate_204') return route.abort();
     if (
       ['www.google.com', 'www.youtube.com', 'www.cloudflare.com', 'github.com', 'chatgpt.com'].includes(
         u.hostname,
@@ -179,7 +197,31 @@ export async function checkExperience(browser, endpoint) {
   assert.equal(calls.filter((h) => h.endsWith('.t.dnsleak.dev')).length, 12);
   assert.match(await page.locator('.resolvers .notice').innerText(), /12\/12/);
   assert.equal(await page.locator('.connectivity .positive').count(), 5);
+  assert.equal(calls.filter((h) => h === 'www.google.com').length, 2);
+  assert.match(
+    await page.locator('.connectivity .site-grid > div').filter({ hasText: 'Google' }).innerText(),
+    /备用资源响应/,
+  );
   assert.match(await page.locator('.connectivity .site-grid').innerText(), /Claude\s+未响应/);
+  assert.equal(await page.locator('.speed .time-note').count(), 0);
+  assert.match(await page.locator('.dns-summary').innerText(), /Google[\s\S]*AS15169/);
+  assert.match(await page.locator('.webRTC').innerText(), /BlackBerry/);
+  assert.match(await page.locator('.webRTC').innerText(), /NAT 映射[\s\S]*无法判定/);
+  assert.match(await page.locator('.connectivity').innerText(), /拦截 × 2/);
+  const beforeSpeed = calls.length;
+  await click('.speed summary');
+  for (const size of [7, 8, 24]) {
+    await page
+      .locator('.speed-plans button')
+      .filter({ hasText: size + ' MB' })
+      .click();
+    assert.match(
+      await page.locator('.speed-plans [aria-pressed=true]').innerText(),
+      new RegExp(size + ' MB'),
+    );
+    await onDashboard(exit);
+  }
+  assert.equal(calls.length, beforeSpeed);
   assert.equal(await page.locator('.speed .time-note').count(), 0);
   assert.deepEqual(await saved(), []);
   await nav('diagnostics');
@@ -229,7 +271,8 @@ export async function checkExperience(browser, endpoint) {
   await page.locator('.evidence .live-results').waitFor();
   assert.match(await page.locator('.reputation .figure').innerText(), /^65/);
   assert.match(await page.locator('.live-results').innerText(), /DroneBL · 未命中/);
-  assert.equal(calls.filter((v) => v === 'cloudflare-dns.com').length, 6);
+  assert.match(await page.locator('.live-results').innerText(), /Blocklist.de · 未命中/);
+  assert.equal(calls.filter((v) => v === 'cloudflare-dns.com').length, 10);
   await fits();
   await onDashboard('8.8.8.8');
   await click('.comparison .solid');

@@ -1,5 +1,5 @@
 import { parseAddress, type Report } from '../worker/query.ts';
-import type { Measurements, TestName } from './measure.ts';
+import { speedMB, type Measurements, type TestName } from './measure.ts';
 import type { LiveCheck } from './blocklists.ts';
 import { privacy } from './privacy.ts';
 import { withLiveEvidence } from '../shared/quality.ts';
@@ -26,6 +26,7 @@ export const fields = [
   'dns',
   'rtc',
   'sites',
+  'speedPlan',
   'download',
   'upload',
   'latency',
@@ -91,6 +92,7 @@ export function snapshot(
         .map((r) => r.name + ' · ' + (r.ms === null ? '—' : r.ms + ' ms'))
         .join('\n');
     if (speed) {
+      if (speed.plan) values.speedPlan = speedMB(speed.plan) + ' MB';
       for (const k of ['download', 'upload', 'latency', 'jitter'] as const) {
         if (speed[k] != null)
           values[k] = speed[k] + (k === 'download' || k === 'upload' ? ' Mbps' : ' ms');
