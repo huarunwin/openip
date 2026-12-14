@@ -1,6 +1,6 @@
 # OpenIP
 
-**IP 质量检测与网络诊断** · [项目源码](https://github.com/huarunwin/openip) · [MIT 许可证](LICENSE) · [在线使用](https://huarun.win/ip)
+**IP 质量检测与网络诊断** · [项目源码](https://github.com/huarunwin/openip) · [MIT 许可证](LICENSE) · [隐私说明](#查询与隐私) · [自行部署](#自行部署)
 
 OpenIP 是一款完全开源的网页工具。可以查看公网出口、查询 IP 归属地与 ASN、核对公开风险名单，或从当前浏览器检测双栈出口、DNS、WebRTC 和网络质量。界面支持中文、英文和深色模式。
 
