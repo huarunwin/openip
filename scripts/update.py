@@ -1,4 +1,4 @@
-"""Prepare source snapshots without credentials, then push only changed pages to IPX."""
+"""Prepare source snapshots without credentials, then push only changed pages to OpenIP."""
 
 from __future__ import annotations
 
@@ -161,9 +161,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def post(message):
-    key = os.environ["IPX_SYNC_KEY"]
+    key = os.environ["OPENIP_SYNC_KEY"]
     if not re.fullmatch("[0-9a-f]{64}", key):
-        raise ValueError("missing or invalid IPX_SYNC_KEY")
+        raise ValueError("missing or invalid OPENIP_SYNC_KEY")
     raw = pack.compact(message).encode()
     if len(raw) > 1_800_000:
         raise ValueError("sync payload too large")
@@ -172,8 +172,8 @@ def post(message):
         raw,
         headers={
             "Authorization": "Bearer " + key,
-            "Content-Type": "application/vnd.ipx.sync+json",
-            "User-Agent": "IPX-Snapshot/1.0",
+            "Content-Type": "application/vnd.openip.sync+json",
+            "User-Agent": "OpenIP-Snapshot/1.0",
         },
     )
     session = urllib.request.build_opener(NoRedirect())

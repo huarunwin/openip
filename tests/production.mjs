@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 const site = 'https://huarun.win';
-const lookupHeaders = { 'content-type': 'application/json', origin: site, 'x-ipx': 'lookup' };
+const lookupHeaders = { 'content-type': 'application/json', origin: site, 'x-openip': 'lookup' };
 let count = 0;
 async function check(path, status, init = {}) {
   const r = await fetch(new URL(path, site), { redirect: 'manual', ...init });
@@ -16,11 +16,18 @@ async function check(path, status, init = {}) {
 }
 async function post(data, status, headers = lookupHeaders) {
   const r = await check('/ip', status, { method: 'POST', body: JSON.stringify(data), headers });
+  assert.equal(r.headers.get('set-cookie'), null);
   return r.json();
 }
+const html = await (await check('/ip', 200)).text();
+assert.match(html, /<title>OpenIP/);
+assert.match(html, /\/ip\/assets\/openip\.svg/);
+assert.doesNotMatch(html, /private repository|IPX ·|beacon\.min\.js|googletagmanager|posthog/i);
+assert.match(await (await check('/ip/assets/licenses.txt', 200)).text(), /^MIT License/);
 assert.equal((await check('/ip/', 308)).headers.get('location'), '/ip');
 for (const path of [
   '/ipx',
+  '/openip',
   '/ip/index.html',
   '/ip/api',
   '/ip/api/me',
@@ -38,7 +45,7 @@ await check('/ip', 405, { method: 'OPTIONS' });
 await post({}, 403, {});
 await post({}, 403, { ...lookupHeaders, origin: 'https://example.org' });
 await post({ mode: 'status' }, 404, {
-  'Content-Type': 'application/vnd.ipx.sync+json',
+  'Content-Type': 'application/vnd.openip.sync+json',
   Authorization: 'Bearer invalid',
 });
 await post({ ip: '8.8.8.8' }, 415, { ...lookupHeaders, 'content-type': 'text/plain' });

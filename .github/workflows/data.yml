@@ -8,12 +8,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ipx-data
+  group: openip-data
   cancel-in-progress: false
 
 jobs:
   refresh:
-    if: github.repository == 'huarunwin/ipx' && github.ref == 'refs/heads/main'
+    if: github.repository == 'huarunwin/openip' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -23,7 +23,7 @@ jobs:
       - name: Check server versions
         id: live
         env:
-          IPX_SYNC_KEY: ${{ secrets.IPX_SYNC_KEY }}
+          OPENIP_SYNC_KEY: ${{ secrets.OPENIP_SYNC_KEY || secrets.IPX_SYNC_KEY }}
         run: python3 scripts/update.py status
       - name: Fetch and validate snapshots
         id: build
@@ -33,5 +33,5 @@ jobs:
       - name: Publish only the datasets that passed validation
         if: ${{ !cancelled() && steps.live.outcome == 'success' && steps.build.outcome != 'skipped' }}
         env:
-          IPX_SYNC_KEY: ${{ secrets.IPX_SYNC_KEY }}
+          OPENIP_SYNC_KEY: ${{ secrets.OPENIP_SYNC_KEY || secrets.IPX_SYNC_KEY }}
         run: python3 scripts/update.py publish

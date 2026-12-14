@@ -1,4 +1,4 @@
-name: IPX checks
+name: OpenIP checks
 
 on:
   push:

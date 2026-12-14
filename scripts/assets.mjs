@@ -37,11 +37,34 @@ writeFileSync(
     dots.join('') +
     '"/></svg>',
 );
+// The downloadable browser bundle includes these dependencies. Preserve their notices.
+const notices = [
+  'react',
+  'react-dom',
+  'scheduler',
+  'ipaddr.js',
+  'lucide-react',
+  'countries-and-timezones',
+  'countries-list',
+  'world-atlas',
+].map((name) => name + '\n\n' + readFileSync('node_modules/' + name + '/LICENSE', 'utf8').trim());
+writeFileSync(
+  dir + '/ip/assets/licenses.txt',
+  [readFileSync('LICENSE', 'utf8').trim(), ...notices].join(
+    '\n\n----------------------------------------\n\n',
+  ) + '\n',
+);
 const assets = {};
 for (const file of readdirSync(dir, { recursive: true, withFileTypes: true }).filter((i) => i.isFile())) {
   const path = file.parentPath + '/' + file.name;
   assets[path.slice(dir.length + 1)] = createHash('sha256').update(readFileSync(path)).digest('hex');
 }
-for (const file of ['ip/index.html', 'ip/assets/ipx.svg', 'ip/assets/land.svg', '_headers'])
+for (const file of [
+  'ip/index.html',
+  'ip/assets/openip.svg',
+  'ip/assets/land.svg',
+  'ip/assets/licenses.txt',
+  '_headers',
+])
   if (!assets[file]) throw Error('Missing ' + file);
 writeFileSync('dist/assets.sha256.json', JSON.stringify(assets, null, 2) + '\n');

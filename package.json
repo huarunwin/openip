@@ -1,5 +1,5 @@
 {
-  "name": "ipx",
+  "name": "openip",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -15,6 +15,8 @@
     "test:live": "node tests/production.mjs"
   },
   "dependencies": {
+    "countries-and-timezones": "3.11.0",
+    "countries-list": "3.4.1",
     "ipaddr.js": "2.5.0",
     "lucide-react": "1.91.0",
     "react": "19.3.1",
@@ -31,5 +33,11 @@
     "vite": "8.4.2",
     "world-atlas": "2.0.2",
     "wrangler": "4.173.1"
+  },
+  "license": "MIT",
+  "description": "OpenIP — IP quality checks and network diagnostics on Cloudflare Workers and D1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/huarunwin/openip.git"
   }
 }

@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { locate, parseAddress, visitor, lookup, reputation } from '../worker/query.ts';
 import { sync } from '../worker/sync.ts';
-import { handle } from '../worker/index.ts';
+import { handle, limitTag } from '../worker/index.ts';
 
 test('public address normalization, invalid and non-public inputs', () => {
   for (const s of [
@@ -88,9 +88,10 @@ test('single path, origin, content type and rate limit isolation', async () => {
         return new Response('home');
       },
     },
+    RATE_LIMIT_KEY: 'test'.repeat(12),
     QUERIES: { limit: () => ({ success: true }) },
   };
-  for (const path of ['/', '/ip/index.html', '/ip/api/v1/me', '/ip/v1', '/ipx', '/ip/login'])
+  for (const path of ['/', '/ip/index.html', '/ip/api/v1/me', '/ip/v1', '/ipx', '/openip', '/ip/login'])
     assert.equal((await handle(request(path), env)).status, 404);
   for (const host of ['test.workers.dev', 'www.huarun.win', 'master.huarun.win'])
     assert.equal((await handle(new Request('https://' + host + '/ip'), env)).status, 404);
@@ -104,12 +105,12 @@ test('single path, origin, content type and rate limit isolation', async () => {
   const post = (headers, body = '{}') => handle(request('/ip', { method: 'POST', headers, body }), env);
   const h = {
     'content-type': 'application/json',
-    'x-ipx': 'lookup',
+    'x-openip': 'lookup',
     origin: 'https://huarun.win',
     'cf-connecting-ip': '8.8.8.8',
   };
   assert.equal((await post({ ...h, origin: 'https://example.com' })).status, 403);
-  assert.equal((await post({ ...h, 'content-type': 'application/vnd.ipx.sync+json' })).status, 404);
+  assert.equal((await post({ ...h, 'content-type': 'application/vnd.openip.sync+json' })).status, 404);
   assert.equal((await post({ ...h, 'content-type': 'text/plain' })).status, 415);
   for (const body of ['[]', '{"url":"https://example.com"}', '{"ip":"192.168.1.1"}', 'x'.repeat(257)])
     assert.equal((await post(h, body)).status, 400);
@@ -130,7 +131,7 @@ test('real D1 emulator: consistent reads during update, failed checks and late w
       modules: true,
       script: 'export default {fetch(){return new Response("")}}',
       host: '127.0.0.1',
-      d1Databases: { DB: 'ipx-test' },
+      d1Databases: { DB: 'openip-test' },
     }),
   );
   t.after(() => mf.dispose());
@@ -182,4 +183,39 @@ test('real D1 emulator: consistent reads during update, failed checks and late w
   assert.ok((await call('begin', { published: '2020-01-01' })).error);
   await db.prepare("UPDATE datasets SET published='2020-01-01' WHERE family='risk'").run();
   assert.equal((await read()).risk, null);
+});
+
+test('rate keys rotate hourly, have separate secrets and never expose the raw address', async () => {
+  const secret = 'testing-'.repeat(6);
+  const tag = await limitTag('8.8.8.8', secret, 3600000);
+  assert.match(tag, /^openip:[a-f0-9]{32}$/);
+  assert.equal(tag, await limitTag('8.8.8.8', secret, 7199999));
+  assert.notEqual(tag, await limitTag('8.8.8.8', secret, 7200000));
+  assert.notEqual(tag, await limitTag('1.1.1.1', secret, 3600000));
+  assert.notEqual(tag, await limitTag('8.8.8.8', secret + '2', 3600000));
+  for (const header of ['x-openip', 'x-ipx']) {
+    const req = new Request('https://huarun.win/ip', {
+      method: 'POST',
+      headers: {
+        origin: 'https://huarun.win',
+        [header]: 'lookup',
+        'content-type': 'application/json',
+        'cf-connecting-ip': '8.8.8.8',
+      },
+      body: '{}',
+    });
+    let observed;
+    const result = await handle(req, {
+      RATE_LIMIT_KEY: secret,
+      QUERIES: {
+        limit: async ({ key }) => {
+          observed = key;
+          return { success: false };
+        },
+      },
+    });
+    assert.equal(result.status, 429);
+    assert.match(observed, /^openip:[a-f0-9]{32}$/);
+    assert.equal(result.headers.get('set-cookie'), null);
+  }
 });

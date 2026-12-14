@@ -1,7 +1,10 @@
+import { checkExperience } from './experience.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 const origin = process.argv[2] || 'http://127.0.0.1:8795';
 const endpoint = origin + '/ip';
+const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname);
+const trace = 'https://huarun.win/cdn-cgi/trace';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   for (const width of [1360, 390, 320]) {
@@ -10,8 +13,13 @@ try {
       permissions: ['clipboard-read', 'clipboard-write'],
     });
     const unexpected = [];
+    let traceRequests = 0;
     page.on('pageerror', (e) => unexpected.push(String(e)));
     page.on('request', (r) => {
+      if (local && r.url() === trace && r.method() === 'GET') {
+        traceRequests++;
+        return;
+      }
       if (!r.url().startsWith(endpoint + '/assets/') && r.url() !== endpoint)
         unexpected.push(new URL(r.url()).hostname);
     });
@@ -26,15 +34,41 @@ try {
       return await pending;
     };
     const initial = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === 'POST');
+    const traced = local ? page.waitForResponse((r) => r.url() === trace) : null;
     const html = await page.goto(endpoint, { waitUntil: 'domcontentloaded' });
     assert.equal(html.status(), 200);
     assert.match(html.headers()['x-robots-tag'] ?? '', /noindex/);
     const first = await initial;
-    if (origin.startsWith('https')) {
-      assert.equal(first.status(), 200);
-      assert.equal((await first.json()).self, true);
-      await page.locator('.hero').waitFor();
+    assert.equal(first.status(), 200);
+    const result = await first.json();
+    assert.equal(result.self, !local);
+    await page.locator('.hero').waitFor();
+    if (traced) {
+      const external = (await (await traced).text()).match(/^ip=([0-9a-f.:]+)/im)?.[1];
+      const normalize = (ip) => (ip?.includes(':') ? new URL('https://[' + ip + ']/').hostname : ip);
+      assert.ok(external && normalize(external) === normalize(result.ip), 'Trace and lookup disagree');
     }
+    assert.ok((await page.locator('.address strong').textContent()) === result.ip, 'Wrong IP rendered');
+    assert.match(await page.locator('.eyebrow').textContent(), /当前出口/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('openip:snapshots:v1')), null);
+    const repository = page.locator('.repository-link');
+    const url = 'https://github.com/huarunwin/openip';
+    assert.ok(await repository.isVisible());
+    assert.equal(await repository.innerText(), url);
+    assert.equal(await repository.getAttribute('href'), url);
+    assert.equal(await repository.getAttribute('target'), '_blank');
+    assert.equal(await repository.getAttribute('rel'), 'noopener noreferrer');
+    assert.match(await page.title(), /^OpenIP/);
+    const license = page.locator('.source-license');
+    assert.equal(await license.getAttribute('href'), url + '/blob/main/LICENSE');
+    assert.equal(await license.innerText(), '完全开源 · MIT');
+    assert.match(await page.locator('.privacy-summary').innerText(), /不收集任何用户行为数据/);
+    await page.locator('.privacy-summary').click();
+    assert.match(await page.locator('dialog[open]').innerText(), /Cloudflare/);
+    assert.match(await page.locator('dialog[open]').innerText(), /ipwho\.is/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.cookie), '');
+    assert.equal(first.headers()['set-cookie'], undefined);
     const resp = await lookup('8.8.8.8');
     assert.equal(resp.status(), 200);
     assert.match(resp.headers()['cache-control'], /no-store/);
@@ -56,6 +90,8 @@ try {
     await page.locator('dialog button').click();
     await page.locator('.actions button').first().click();
     await page.locator('.actions button').last().click();
+    assert.equal(await license.innerText(), 'Open source · MIT');
+    assert.match(await page.locator('.privacy-summary').innerText(), /No tracking/);
     assert.equal((await lookup('127.0.0.1')).status(), 400);
     await page.locator('[role=alert]').waitFor();
     const v6 = await lookup('2606:4700:4700::1111');
@@ -66,10 +102,12 @@ try {
     if (process.env.SHOTS && width === 390)
       await page.screenshot({ path: process.env.SHOTS + '/mobile-dark.png', fullPage: true });
     assert.equal(page.url(), endpoint);
+    assert.equal(traceRequests, local ? 1 : 0);
     assert.deepEqual(unexpected, []);
     console.log(width, 'ok');
     await page.close();
   }
+  if (local) await checkExperience(browser, endpoint);
 } finally {
   await browser.close();
 }
