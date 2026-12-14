@@ -3,6 +3,7 @@ import { Database, Layers, RefreshCw, ShieldCheck } from 'lucide-react';
 import { getCountryCode } from 'countries-list';
 import { parseAddress, type Report } from '../worker/query.ts';
 import { cleanRequest, object, field as text, labelCountry, type T } from './client.ts';
+import { LivePanel, type useLiveChecks } from './quality.tsx';
 import { CheckRow } from './diagnostics.tsx';
 
 type RecordView = {
@@ -62,7 +63,17 @@ async function read(
   }
 }
 
-export function Compare({ report, t, en }: { report: Report; t: T; en: boolean }) {
+export function Compare({
+  report,
+  t,
+  en,
+  checks,
+}: {
+  report: Report;
+  t: T;
+  en: boolean;
+  checks: ReturnType<typeof useLiveChecks>;
+}) {
   const [items, setItems] = useState<RecordView[]>([]);
   const [running, setRunning] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -88,6 +99,11 @@ export function Compare({ report, t, en }: { report: Report; t: T; en: boolean }
       city: g?.city,
       asn: n?.asn,
       organization: n?.org,
+    },
+    {
+      source: 'sapics · user-country',
+      country: report.geography.secondary ?? undefined,
+      failed: !report.geography.secondary,
     },
     ...items,
   ];
@@ -115,7 +131,10 @@ export function Compare({ report, t, en }: { report: Report; t: T; en: boolean }
           {t('多库对照', 'IP comparison')}
         </h2>
         <p className="note">
-          {t('开始后，浏览器会把 ', 'Starting sends ')}
+          {t(
+            '下方已对照本站快照。开始联网后，浏览器会把 ',
+            'Local data is shown below. Starting sends ',
+          )}
           <b>{ip}</b>
           {t(
             ' 发给 ipwho.is 和 ipapi.is。城市为估计值，名称译法也可能不同。',
@@ -140,13 +159,15 @@ export function Compare({ report, t, en }: { report: Report; t: T; en: boolean }
                   {[r.country ? labelCountry(r.country, en) : '', r.region, r.city]
                     .filter((v, i, a) => v && a.indexOf(v) === i)
                     .join(' · ') || '—'}
-                  <small>{[r.asn ? 'AS' + r.asn : '', r.organization].filter(Boolean).join(' · ')}</small>
+                  <small>
+                    {[r.asn ? 'AS' + r.asn : '', r.organization].filter(Boolean).join(' · ')}
+                  </small>
                 </>
               )}
             </CheckRow>
           ))}
         </div>
-        {!!items.length && !running && (
+        {!running && (
           <div className="site-grid">
             {(['country', 'city', 'asn'] as const).map((k, i) => (
               <div key={k}>
@@ -167,7 +188,9 @@ export function Compare({ report, t, en }: { report: Report; t: T; en: boolean }
             {labelCountry(registry?.country, en)}
           </CheckRow>
           <CheckRow label={t('网络角色', 'Network role')}>{role ? t(...role) : '—'}</CheckRow>
-          <CheckRow label={t('数据中心标记', 'Hosting flag')}>{mark(known ? n.dc : undefined)}</CheckRow>
+          <CheckRow label={t('数据中心标记', 'Hosting flag')}>
+            {mark(known ? n.dc : undefined)}
+          </CheckRow>
           <CheckRow label={t('CDN 标记', 'CDN flag')}>{mark(known ? n.cdn : undefined)}</CheckRow>
           <CheckRow label={t('VPN 网段', 'VPN range')}>
             {mark(known && v === 4 ? n.vpn : undefined)}
@@ -181,10 +204,11 @@ export function Compare({ report, t, en }: { report: Report; t: T; en: boolean }
         </div>
         <p className="note">
           {t(
-            '信誉分仅反映公开名单记录。网络标记与定位差异不扣分，也无法证明住宅接入或服务可用性。',
-            'Scores reflect public lists only. Network flags and location differences carry no penalty and cannot verify a home connection or service availability.',
+            '评分明细见仪表盘。外部定位仅供对照，不改变分数。住宅运营商并不代表已核实家宽。',
+            'See the dashboard for deductions. External geolocation does not change the score. An ISP label does not confirm a home connection.',
           )}
         </p>
+        {v === 4 && <LivePanel checks={checks} t={t} en={en} />}
       </section>
     </>
   );

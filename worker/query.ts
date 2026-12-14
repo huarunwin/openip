@@ -1,6 +1,9 @@
 import ipaddr from 'ipaddr.js';
 
-export const types = ['geo', 'asn', 'reg', 'risk'] as const;
+import { classify, quality, compareCountries } from '../shared/quality.ts';
+
+const required = ['geo', 'asn', 'reg', 'risk'] as const;
+export const types = [...required, 'country'] as const;
 export type Family = (typeof types)[number];
 type Bounds = [string, string | null];
 type Row = [...Bounds, ...unknown[]];
@@ -59,7 +62,7 @@ export async function decode(payload: string): Promise<Row[]> {
 export const lookupSql = `SELECT d.family,d.published,d.records,d.version,
  (SELECT p.payload FROM pages p WHERE p.family=d.family AND p.slot=d.slot
     AND p.start >= ?1 AND p.start <= ?2 ORDER BY p.start DESC LIMIT 1) AS payload
- FROM datasets d ORDER BY d.family`;
+ FROM datasets d WHERE d.records > 0 ORDER BY d.family`;
 
 type Dataset = {
   family: Family;
@@ -81,9 +84,10 @@ export async function lookup(
 ) {
   const { ip, key, v, last } = address;
   const { results } = await db.prepare(lookupSql).bind(String(v), key).all<Dataset>();
-  if (results.length !== types.length) throw new Error('Missing datasets');
-  const versions = {} as Record<Family, { date: string; records: number; version: string }>;
-  const matches = {} as Record<Family, Row | null>;
+  if (required.some((k) => !results.some((r) => r.family === k))) throw new Error('Missing datasets');
+  type Version = { date: string; records: number; version: string };
+  const versions = {} as Record<(typeof required)[number], Version> & { country?: Version };
+  const matches: Partial<Record<Family, Row | null>> = {};
   await Promise.all(
     results.map(async (item) => {
       versions[item.family] = {
@@ -101,18 +105,36 @@ export async function lookup(
   const hits = list[String(last)] ?? 0;
   const neighbors = Object.keys(list).length - (hits > 0 ? 1 : 0);
   const stale = Date.now() - Date.parse(versions.risk.date) > 4 * 86400_000;
-  const risk = v === 4 && !stale && (net?.[2] || hits > 0) ? reputation(hits, neighbors) : null;
+  const countryFresh =
+    versions.country && Date.now() - Date.parse(versions.country.date) <= 7 * 86400_000;
+  const country = countryFresh ? (matches.country?.[2] as string | undefined) : undefined;
+  const geography = compareCountries(geo?.[2], country, reg?.[2]);
+  const category = classify(ip, net?.[4], !!net?.[6], v === 4 && !!net?.[7], !!net?.[8]);
+  const risk =
+    v === 4 && !stale && (net?.[2] || hits > 0)
+      ? quality(reputation(hits, neighbors), category, geography)
+      : null;
   return {
     ip,
     v,
     self,
     versions,
+    category,
+    geography,
     location:
       geo && geo[2] !== 'ZZ'
         ? { country: geo[2], region: geo[3], city: geo[4], lat: geo[5], lon: geo[6] }
         : null,
     network: net
-      ? { asn: net[2], org: net[3], kind: net[4], role: net[5], dc: !!net[6], vpn: !!net[7], cdn: !!net[8] }
+      ? {
+          asn: net[2],
+          org: net[3],
+          kind: net[4],
+          role: net[5],
+          dc: !!net[6],
+          vpn: !!net[7],
+          cdn: !!net[8],
+        }
       : null,
     registry: reg ? { country: reg[2], name: reg[3] } : null,
     risk,

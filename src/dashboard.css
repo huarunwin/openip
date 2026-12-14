@@ -887,3 +887,191 @@ nav button[aria-current]:not([data-page='dashboard']) svg {
     gap: 9px;
   }
 }
+
+/* OpenIP country comparison, exits and score evidence */
+.score-link,
+.strip-title,
+.bill-row,
+.geo-sources,
+.live-results {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.score-link {
+  color: var(--accent-text);
+  gap: 3px;
+  text-align: left;
+  font-weight: 550;
+  border-radius: 8px;
+}
+.score-link svg {
+  width: 14px;
+  height: 14px;
+}
+.strip-title,
+.bill-row {
+  justify-content: space-between;
+}
+.strip-title {
+  flex-wrap: wrap;
+}
+.strip-title h2 {
+  flex-wrap: wrap;
+}
+.exit-overview {
+  padding-block: 14px;
+  border-radius: 24px;
+}
+.exit-overview .note {
+  margin: 3px 0 0;
+}
+.exit-overview .light-button,
+.live-check .light-button {
+  min-height: 34px;
+}
+.exit-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 12px;
+}
+.exit-grid > div {
+  border-radius: 16px;
+  padding: 12px;
+  min-width: 0;
+  background: var(--block);
+  overflow-wrap: anywhere;
+}
+.exit-grid small,
+.bill small,
+.live-results small,
+.geo-warning {
+  display: block;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.exit-grid b {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+}
+.geo-sources,
+.live-results {
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--secondary);
+  margin-top: 8px;
+}
+.geo-sources span,
+.geo-warning {
+  overflow-wrap: anywhere;
+}
+.geo-sources span + span {
+  border-left: 1px solid var(--hairline);
+  padding-left: 8px;
+}
+.geo-warning {
+  margin-top: 5px;
+}
+.location .visual {
+  max-width: 365px;
+}
+.bill {
+  margin-top: 12px;
+  padding: 4px 15px;
+  border-radius: var(--inner-radius);
+  background: var(--float-block);
+}
+.bill-row {
+  font-size: 14px;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.bill-row + .bill-row {
+  border-top: 1px solid var(--hairline);
+}
+.bill-row small {
+  margin-top: 3px;
+  line-height: 1.4;
+}
+.bill-row strong {
+  white-space: nowrap;
+}
+.breakdown .strip-title > b {
+  color: var(--accent-text);
+  font-size: 19px;
+}
+.live-check,
+.rules-list {
+  border-top: 1px solid var(--hairline);
+  padding-top: 14px;
+  margin-top: 15px;
+}
+.live-check h3,
+.rules-list summary {
+  font-size: 14px;
+  font-weight: 600;
+}
+.live-check p {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--secondary);
+  margin-top: 6px;
+}
+.rules-list summary {
+  cursor: pointer;
+  color: var(--accent-text);
+}
+@media (min-width: 861px) and (max-width: 1220px) {
+  .databases {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .databases .dataset {
+    padding: 10px;
+    gap: 7px;
+  }
+  .dataset span {
+    width: 29px;
+    height: 29px;
+    border-radius: 10px;
+  }
+  .dataset span svg {
+    width: 16px;
+  }
+  .dataset strong {
+    font-size: 13px;
+  }
+}
+@media (max-width: 900px) {
+  .exit-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .exit-grid > div:first-child {
+    grid-column: 1/-1;
+  }
+  .exit-grid b {
+    font-size: 13px;
+  }
+  .exit-overview h2 {
+    gap: 4px;
+  }
+  .exit-overview .chip {
+    font-size: 11px;
+  }
+}
+@media (max-width: 420px) {
+  .strip-title {
+    gap: 6px;
+  }
+  .exit-overview .light-button {
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+  .exit-overview .strip-title h2 {
+    font-size: 13px;
+  }
+  .score-link {
+    font-size: 11px;
+  }
+}

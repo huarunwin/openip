@@ -17,7 +17,13 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 RIRS = ("afrinic", "apnic", "arin", "lacnic", "ripencc")
-MINIMUM = {"geo": 4_000_000, "asn": 350_000, "reg": 200_000, "risk": 10_000}
+MINIMUM = {
+    "geo": 4_000_000,
+    "asn": 350_000,
+    "reg": 200_000,
+    "risk": 10_000,
+    "country": 400_000,
+}
 
 
 def packed(ip):
@@ -118,6 +124,19 @@ def registry(root):
         yield previous
 
 
+def country(root):
+    counts = {4: 0, 16: 0}
+    with (root / "user-country.csv").open(newline="") as f:
+        for start, end, code in csv.reader(f):
+            a, b = packed(start), packed(end)
+            if len(a) != len(b) or not re.fullmatch("[A-Z]{2}", code):
+                raise ValueError("invalid country interval")
+            counts[len(a)] += 1
+            yield [key(a), key(b), code]
+    if min(counts.values()) < 150_000:
+        raise ValueError("missing IPv4 or IPv6 country data")
+
+
 def risk(root):
     # IPv4 /24 buckets preserve the exact per-address list counts.
     buckets = defaultdict(dict)
@@ -187,7 +206,9 @@ def paginate(source, rows):
 
 
 def published(root, source):
-    if source == "asn":
+    if source == "country":
+        date = (root / "country.date").read_text().strip()
+    elif source == "asn":
         date = json.loads((root / "manifest.json").read_text())["build_id"][:10]
     elif source == "risk":
         raw = re.search(r"Last update: (.+)", (root / "ipsum.txt").read_text()[:1024])[
@@ -214,7 +235,9 @@ def published(root, source):
 
 def build(root, source, sql=False):
     date = published(root, source)
-    rows = {"geo": geo, "asn": asn, "reg": registry, "risk": risk}[source](root)
+    rows = {"geo": geo, "asn": asn, "reg": registry, "risk": risk, "country": country}[
+        source
+    ](root)
     digest = hashlib.sha256()
     total = blocks = 0
     path = root / (source + ".jsonl")

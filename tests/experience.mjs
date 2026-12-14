@@ -7,14 +7,18 @@ export async function checkExperience(browser, endpoint) {
   page.setDefaultTimeout(10000);
   const errors = [],
     calls = [];
-  let exit = '1.1.1.1';
+  let exit = '1.1.1.1',
+    split = false;
   const trace = 'https://huarun.win/cdn-cgi/trace';
   const key = 'openip:snapshots:v1';
   const saved = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k) || '[]'), key);
   const nav = (id) => page.locator('[data-page="' + id + '"]').click();
   const click = (selector) => page.locator(selector).click();
   const onDashboard = async (ip) => {
-    assert.equal(await page.locator('nav [aria-current="page"]').getAttribute('data-page'), 'dashboard');
+    assert.equal(
+      await page.locator('nav [aria-current="page"]').getAttribute('data-page'),
+      'dashboard',
+    );
     assert.equal(await page.locator('.address strong').textContent(), ip);
     assert.equal(page.url(), endpoint);
     await fits();
@@ -61,13 +65,32 @@ export async function checkExperience(browser, endpoint) {
         json:
           data.action === 'start'
             ? { id: 'abcd123456' }
-            : { lookups: 12, resolvers: [{ ip: '8.8.8.8', country: 'US', org: 'Google', asn: '15169' }] },
+            : {
+                lookups: 12,
+                resolvers: [{ ip: '8.8.8.8', country: 'US', org: 'Google', asn: '15169' }],
+              },
       });
     }
     if (u.origin === new URL(endpoint).origin) return route.continue();
     if (req.url() === trace)
       return exit ? route.fulfill({ headers: cors, body: 'ip=' + exit + '\n' }) : route.abort();
     calls.push(u.hostname);
+    if (u.hostname === 'cloudflare-dns.com') {
+      const name = u.searchParams.get('name'),
+        zone = name.split('.').slice(4).join('.');
+      const spam = zone === 'bl.spamcop.net';
+      const listed = name.startsWith('2.0.0.127.') || (name.startsWith('8.8.8.8.') && spam);
+      return route.fulfill({
+        headers: cors,
+        json: {
+          Question: [{ name, type: 1 }],
+          TC: false,
+          ...(listed
+            ? { Status: 0, Answer: [{ name, type: 1, data: spam ? '127.0.0.2' : '127.0.0.1' }] }
+            : { Status: 3, Authority: [{ name: zone, type: 6 }] }),
+        },
+      });
+    }
     if (u.hostname === 'ipwho.is')
       return route.fulfill({
         headers: cors,
@@ -100,7 +123,11 @@ export async function checkExperience(browser, endpoint) {
     if (/ipify\.org$|icanhazip\.com$/.test(u.hostname))
       return route.fulfill({
         headers: cors,
-        body: u.hostname.includes('6.') ? '2606:4700:4700::1111' : exit,
+        body: u.hostname.includes('6.')
+          ? '2606:4700:4700::1111'
+          : split && u.hostname.includes('icanhazip')
+            ? '8.8.4.4'
+            : exit,
       });
     if (u.hostname.endsWith('.t.dnsleak.dev')) return route.abort();
     if (
@@ -115,13 +142,22 @@ export async function checkExperience(browser, endpoint) {
   await page.goto(endpoint);
   await hero(exit);
   assert.deepEqual(calls, []);
+  await click('.check-exits');
+  await page.locator('.exit-grid').waitFor();
+  assert.equal(await page.locator('.exit-grid > div').count(), 5);
+  assert.match(await page.locator('.exit-overview').innerText(), /同协议一致/);
+  assert.equal(calls.length, 4);
+  calls.length = 0;
   await click('#toggle-checks');
   await onDashboard(exit);
   assert.equal(await page.locator('.quick-check').count(), 5);
   assert.deepEqual(calls, []);
+  split = true;
   await click('.run-all .solid');
   await page.waitForFunction(() => document.querySelectorAll('.time-note').length === 4);
   await onDashboard(exit);
+  assert.match(await page.locator('.exit-overview').innerText(), /检测到分流/);
+  split = false;
   assert.match(await page.locator('.exits summary').innerText(), /4 \/ 4/);
   for (const id of ['exits', 'resolvers', 'webRTC', 'connectivity']) {
     await click('.quick-check.' + id + ' summary');
@@ -143,7 +179,10 @@ export async function checkExperience(browser, endpoint) {
   assert.equal(await page.locator('.save-message').count(), 0);
   await prompt(true, '.save-local');
   await page.locator('.save-message[role=status]').waitFor();
-  assert.equal(await page.locator('nav [aria-current="page"]').getAttribute('data-page'), 'diagnostics');
+  assert.equal(
+    await page.locator('nav [aria-current="page"]').getAttribute('data-page'),
+    'diagnostics',
+  );
   await nav('history');
   await page.locator('.saved').waitFor();
   assert.ok((await saved())[0].values.dns.includes('8.8.8.8'));
@@ -173,6 +212,14 @@ export async function checkExperience(browser, endpoint) {
   await click('#toggle-compare');
   assert.equal(await search.inputValue(), '1.0.0.1');
   assert.ok(!calls.includes('ipwho.is'));
+  assert.ok(!calls.includes('cloudflare-dns.com'));
+  await click('.evidence .run-live');
+  await page.locator('.evidence .live-results').waitFor();
+  assert.match(await page.locator('.reputation .figure').innerText(), /^65/);
+  assert.match(await page.locator('.live-results').innerText(), /DroneBL · 未命中/);
+  assert.equal(calls.filter((v) => v === 'cloudflare-dns.com').length, 6);
+  await fits();
+  await onDashboard('8.8.8.8');
   await click('.comparison .solid');
   await page.locator('.comparison .site-grid').waitFor();
   assert.match(await page.locator('.comparison').innerText(), /暂不可用/);
@@ -188,6 +235,8 @@ export async function checkExperience(browser, endpoint) {
   await nav('history');
   await page.locator('.pair').waitFor();
   assert.ok(!(await saved())[0].values.dns);
+  assert.equal((await saved())[0].values.score, '65');
+  assert.match((await saved())[0].values.dnsbl, /SpamCop · listed/);
   await fits();
   await nav('diagnostics');
   assert.ok((await page.locator('.egress').innerText()).includes(exit));

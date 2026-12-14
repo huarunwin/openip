@@ -39,8 +39,9 @@ test('public address normalization, invalid and non-public inputs', () => {
   assert.equal(parseAddress('2001:4860:4860::8888').key, '620014860486000000000000000008888');
   assert.equal(visitor(new Headers({ 'x-forwarded-for': '8.8.8.8' })), null);
   assert.equal(
-    visitor(new Headers({ 'cf-connecting-ip': '240.0.0.1', 'cf-connecting-ipv6': '2606:4700:4700::1111' }))
-      .v,
+    visitor(
+      new Headers({ 'cf-connecting-ip': '240.0.0.1', 'cf-connecting-ipv6': '2606:4700:4700::1111' }),
+    ).v,
     6,
   );
   assert.equal(
@@ -158,7 +159,8 @@ test('real D1 emulator: consistent reads during update, failed checks and late w
   }
   const read = () => lookup(db, parseAddress('8.8.8.8'), false);
   assert.equal((await read()).risk.neighbors, 1);
-  assert.equal((await read()).risk.score, 35);
+  assert.equal((await read()).risk.listScore, 35);
+  assert.equal((await read()).risk.score, 20);
   const data = page([[...f, {}]]);
   const action = {
     family: 'risk',
@@ -175,12 +177,41 @@ test('real D1 emulator: consistent reads during update, failed checks and late w
   assert.ok((await call('finish')).error);
   assert.ok((await call('write', { pages: [[data[0], '0'.repeat(64), 1, data[3]]] })).error);
   assert.equal((await call('write', { pages: [data] })).accepted, 1);
-  assert.equal((await read()).risk.score, 35);
+  assert.equal((await read()).risk.score, 20);
   assert.equal((await call('finish')).current, true);
-  assert.equal((await read()).risk.score, 100);
+  assert.equal((await read()).risk.score, 85);
   assert.ok((await call('write', { pages: [data], version: 'a'.repeat(64) })).error);
   assert.equal((await call('begin')).current, true);
   assert.ok((await call('begin', { published: '2020-01-01' })).error);
+  // No country record until the initial validated snapshot has been fully staged.
+  const first = {
+    mode: 'begin',
+    version: 'c'.repeat(64),
+    published: date,
+    family: 'country',
+    records: 603586,
+    blocks: 615,
+  };
+  assert.ok((await sync(db, { ...first, records: 99 })).error);
+  assert.deepEqual(await sync(db, first), { previous: {} });
+  assert.equal((await sync(db, { mode: 'status' })).datasets.length, 4);
+  assert.ok((await sync(db, { ...first, mode: 'finish' })).error);
+  assert.equal((await read()).geography.secondary, null);
+  const alt = page([[...f, 'AU']]);
+  await db
+    .prepare("INSERT INTO pages VALUES('country',1,?,?,?,?)")
+    .bind(...alt)
+    .run();
+  assert.equal((await read()).geography.disagreement, null);
+  await db
+    .prepare("UPDATE datasets SET slot=1,published=?,records=1,blocks=1 WHERE family='country'")
+    .bind(date)
+    .run();
+  const geoCheck = await read();
+  assert.equal(geoCheck.geography.disagreement, true);
+  assert.equal(geoCheck.risk.locationPenalty, 0);
+  await db.prepare("UPDATE datasets SET published='2020-01-01' WHERE family='country'").run();
+  assert.equal((await read()).geography.secondary, null);
   await db.prepare("UPDATE datasets SET published='2020-01-01' WHERE family='risk'").run();
   assert.equal((await read()).risk, null);
 });

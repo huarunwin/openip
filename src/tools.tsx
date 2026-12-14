@@ -280,7 +280,7 @@ function Batch({ lookup, t, en }: Props) {
                 r
                   ? [
                       r.network?.asn ? 'AS' + r.network.asn : null,
-                      r.risk ? t('信誉 ', 'Score ') + r.risk.score : t('暂无评分', 'No score'),
+                      r.risk ? t('基础分 ', 'Base score ') + r.risk.score : t('暂无评分', 'No score'),
                     ]
                       .filter(Boolean)
                       .join(' · ')

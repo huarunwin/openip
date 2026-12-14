@@ -38,7 +38,9 @@ export async function authorized(header: string | null, key: string | undefined)
 export async function sync(db: D1Database, action: Action | { mode: 'status' }) {
   if (action.mode === 'status') {
     const { results } = await db
-      .prepare('SELECT family,published,version,records,blocks FROM datasets ORDER BY family')
+      .prepare(
+        'SELECT family,published,version,records,blocks FROM datasets WHERE records > 0 ORDER BY family',
+      )
       .all();
     return { datasets: results };
   }
@@ -58,8 +60,23 @@ export async function sync(db: D1Database, action: Action | { mode: 'status' }) 
     blocks > 12500
   )
     return bad;
+  // A four-source installation can stage its first country snapshot without taking lookups offline.
+  if (family === 'country') {
+    if (records < 400000 || Date.now() - Date.parse(published) > 7 * 86400_000) return bad;
+    if (mode === 'begin')
+      await db
+        .prepare(
+          "INSERT OR IGNORE INTO datasets (family,slot,version,published,records,blocks,pending) VALUES ('country',0,'','',0,0,NULL)",
+        )
+        .run();
+  }
   const live = await db.prepare('SELECT * FROM datasets WHERE family=?').bind(family).first<Dataset>();
-  if (!live || live.published > published || records < live.records * 0.72 || records > live.records * 1.5)
+  if (
+    !live ||
+    live.published > published ||
+    records < live.records * 0.72 ||
+    (live.records > 0 && records > live.records * 1.5)
+  )
     return bad;
   if (live.version === version && live.published === published) return { current: true };
   const target = 1 - live.slot;
@@ -79,7 +96,8 @@ export async function sync(db: D1Database, action: Action | { mode: 'status' }) 
   if (mode === 'write') {
     const pages = action.pages ?? [],
       remove = action.remove ?? [];
-    if (!Array.isArray(pages) || !Array.isArray(remove) || pages.length + remove.length > 32) return bad;
+    if (!Array.isArray(pages) || !Array.isArray(remove) || pages.length + remove.length > 32)
+      return bad;
     const guard = 'EXISTS(SELECT 1 FROM datasets WHERE family=? AND pending=? AND slot=?)';
     const batch = [];
     for (const key of remove) {
@@ -120,7 +138,11 @@ export async function sync(db: D1Database, action: Action | { mode: 'status' }) 
     .bind(family, target)
     .all<{ start: string; digest: string; n: number }>();
   const actual = await sha(results.map((r) => r.start + ':' + r.digest + ':' + r.n + '\n').join(''));
-  if (results.length !== blocks || actual !== version || results.reduce((a, r) => a + r.n, 0) !== records)
+  if (
+    results.length !== blocks ||
+    actual !== version ||
+    results.reduce((a, r) => a + r.n, 0) !== records
+  )
     return bad;
   const update = await db
     .prepare(

@@ -17,7 +17,9 @@ export const speedOrigin = 'https://speed.cloudflare.com';
 export const echoURL = 'https://echo.webtransport.day/echo';
 export const dnsZone = 't.dnsleak.dev';
 export const dnsId = /^[a-z0-9]{10}$/;
+export const dnsResolver = 'https://cloudflare-dns.com/dns-query';
 export const connectSources = [
+  dnsResolver,
   ...probes.map(([, , url]) => url),
   ...websites.map(([, url]) => url),
   'https://*.' + dnsZone,

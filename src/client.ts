@@ -9,7 +9,11 @@ export const cleanRequest: RequestInit = {
   redirect: 'error',
   referrerPolicy: 'no-referrer',
 };
-export async function post<T>(service: 'lookup' | 'dns', data: object, signal: AbortSignal): Promise<T> {
+export async function post<T>(
+  service: 'lookup' | 'dns',
+  data: object,
+  signal: AbortSignal,
+): Promise<T> {
   const response = await fetch('/ip', {
     ...cleanRequest,
     method: 'POST',
@@ -51,7 +55,9 @@ export const object = (v: unknown): Record<string, unknown> =>
 export const field = (value: unknown) => (typeof value === 'string' ? value.trim().slice(0, 160) : '');
 const kind: Record<string, [string, string]> = {
   hosting: ['数据中心', 'Hosting'],
-  residential_isp: ['住宅运营商', 'Residential ISP'],
+  residential_isp: ['宽带运营商 · 家宽未确认', 'ISP · home unverified'],
+  anycast: ['公共 DNS · Anycast', 'DNS · Anycast'],
+  cdn: ['CDN 网络', 'CDN'],
   mobile: ['移动网络', 'Mobile'],
   business: ['企业网络', 'Business'],
   education: ['教育科研', 'Education'],

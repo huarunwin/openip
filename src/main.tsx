@@ -43,6 +43,7 @@ import { queryIP, kindLabel, labelCountry, type T } from './client.ts';
 import { Diagnostics, useDiagnostics } from './diagnostics.tsx';
 import { Registry, Tools } from './tools.tsx';
 import { HistoryPage, useHistory } from './history.tsx';
+import { Breakdown, ExitOverview, useLiveChecks } from './quality.tsx';
 import { Compare } from './compare.tsx';
 import './style.css';
 import './dashboard.css';
@@ -57,6 +58,13 @@ const sources = [
     'Monthly city estimates. Coordinates represent areas.',
   ],
   [
+    'country',
+    'sapics',
+    'https://github.com/sapics/ip-location-db/tree/main/user-country',
+    '每日更新的国家或地区数据，来自 user-country，按 PDDL 提供。',
+    'Daily country estimates from user-country, licensed under PDDL.',
+  ],
+  [
     'asn',
     'OpenASN',
     'https://github.com/openasn/openasn',
@@ -65,7 +73,7 @@ const sources = [
   ],
   [
     'reg',
-    'RIR · Delegated',
+    'RIR',
     'https://www.nro.net/about/rirs/statistics/',
     '五大互联网注册机构的分配记录。显示最早的快照日期。',
     'Allocation records from all five registries. Earliest snapshot shown.',
@@ -84,9 +92,23 @@ type Page = 'dashboard' | 'diagnostics' | 'history' | 'tools';
 type QuickAction = 'checks' | 'compare' | 'registry';
 type DialogKind = 'sources' | 'rules' | 'privacy';
 
-const sourceIcons = { geo: Earth, asn: Network, reg: Landmark, risk: ShieldCheck };
+const sourceIcons = {
+  geo: Earth,
+  country: MapPinCheck,
+  asn: Network,
+  reg: Landmark,
+  risk: ShieldCheck,
+};
 
-function Row({ label, value, icon: Icon }: { label: string; value: React.ReactNode; icon?: LucideIcon }) {
+function Row({
+  label,
+  value,
+  icon: Icon,
+}: {
+  label: string;
+  value: React.ReactNode;
+  icon?: LucideIcon;
+}) {
   return (
     <div className="line">
       <dt>
@@ -112,7 +134,17 @@ const Scallop = memo(function Scallop({ lobes, depth }: { lobes: number; depth: 
   );
 });
 
-function Score({ report, t, show }: { report: Report; t: T; show: () => void }) {
+function Score({
+  report,
+  t,
+  show,
+  checks,
+}: {
+  report: Report;
+  t: T;
+  show: () => void;
+  checks: ReturnType<typeof useLiveChecks>;
+}) {
   const { risk: r } = report;
   const unavailable =
     report.unavailable === 'ipv6'
@@ -125,7 +157,7 @@ function Score({ report, t, show }: { report: Report; t: T; show: () => void }) 
       <section className="panel reputation">
         <h2>
           <ShieldCheck />
-          {t('IP 信誉', 'IP reputation')}
+          {t('IP 质量分', 'IP quality')}
           <button
             className="help icon"
             aria-label={t('评分说明', 'Scoring')}
@@ -138,7 +170,7 @@ function Score({ report, t, show }: { report: Report; t: T; show: () => void }) 
         <div className="figure">
           {r ? (
             <>
-              {r.score}
+              {checks.score}
               <small>/ 100</small>
             </>
           ) : (
@@ -146,9 +178,15 @@ function Score({ report, t, show }: { report: Report; t: T; show: () => void }) 
           )}
         </div>
         <p>
-          {r
-            ? t('命中 ' + r.hits + ' 份风险名单', r.hits + (r.hits === 1 ? ' list hit' : ' list hits'))
-            : unavailable}
+          {r ? (
+            <button className="score-link" onClick={show}>
+              {checks.extra ? t('联网核验', 'Live score') : t('基础评分', 'Base score')} ·{' '}
+              {t('查看明细', 'Details')}
+              <ChevronRight />
+            </button>
+          ) : (
+            unavailable
+          )}
         </p>
         <svg className="rating" viewBox="0 0 208 28" preserveAspectRatio="none" aria-hidden="true">
           <path className="track" d="M4 14H204" />
@@ -157,7 +195,7 @@ function Score({ report, t, show }: { report: Report; t: T; show: () => void }) 
               className="wave"
               d={'M4 14' + 'q 5 -14 10 0 t 10 0'.repeat(10)}
               pathLength="100"
-              strokeDasharray={r.score + ' 100'}
+              strokeDasharray={checks.score + ' 100'}
             />
           )}
         </svg>
@@ -179,7 +217,11 @@ function Score({ report, t, show }: { report: Report; t: T; show: () => void }) 
           )}
         </div>
         <p>{r ? t('同网段其他标记地址', 'Other flagged IPs') : t('暂无网段数据', 'No subnet data')}</p>
-        <svg className={r ? 'subnet-chart' : 'subnet-chart empty'} viewBox="0 0 255 25" aria-hidden="true">
+        <svg
+          className={r ? 'subnet-chart' : 'subnet-chart empty'}
+          viewBox="0 0 255 25"
+          aria-hidden="true"
+        >
           <defs>
             <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse">
               <circle fill="white" cx="2.5" cy="2.5" r="1.75" />
@@ -203,7 +245,9 @@ function Score({ report, t, show }: { report: Report; t: T; show: () => void }) 
   );
 }
 
-function LocationCard({ geo, place, t }: { geo: Report['location']; place: string; t: T }) {
+function LocationCard({ report, place, t, en }: { report: Report; place: string; t: T; en: boolean }) {
+  const { location: geo, geography: g, category } = report;
+  const shared = ['cdn', 'anycast'].includes(category.type);
   return (
     <section className="panel location">
       <h2>
@@ -211,6 +255,27 @@ function LocationCard({ geo, place, t }: { geo: Report['location']; place: strin
         {t('IP 定位', 'IP location')}
       </h2>
       <p>{place}</p>
+      <div className="geo-sources">
+        <span>DB-IP · {labelCountry(g.primary ?? undefined, en)}</span>
+        <span>sapics · {labelCountry(g.secondary ?? undefined, en)}</span>
+        <b className={'chip ' + (g.disagreement ? 'warn' : g.disagreement === false ? 'good' : '')}>
+          {g.disagreement === null
+            ? t('来源不足', 'Insufficient data')
+            : g.disagreement
+              ? t('地区有分歧', 'Different regions')
+              : t('两库一致', 'Countries match')}
+        </b>
+      </div>
+      {(shared || g.disagreement) && (
+        <small className="geo-warning">
+          {shared
+            ? t('多节点网络，城市仅供参考。', 'Distributed service. Cities are estimates.')
+            : t(
+                '不同来源定位不同，地图仅显示 DB-IP 参考点。',
+                'Sources disagree. Map shows the DB-IP estimate.',
+              )}
+        </small>
+      )}
       <div className="visual" aria-hidden="true">
         <img src="/ip/assets/land.svg" alt="" width="720" height="332" />
         {geo && Number.isFinite(geo.lon) && Number.isFinite(geo.lat) && (
@@ -264,6 +329,7 @@ function App() {
     req = useRef<AbortController | null>(null);
   const t: T = (zh, eng) => (en ? eng : zh);
   const history = useHistory(t);
+  const checks = useLiveChecks(data);
   const country = (cc?: string) => labelCountry(cc, en);
   const titles = {
     sources: t('数据来源', 'Data sources'),
@@ -315,7 +381,9 @@ function App() {
     geo = data?.location,
     reg = data?.registry;
   const geoText = geo
-    ? [country(geo.country), geo.region, geo.city].filter((x, i, a) => x && a.indexOf(x) === i).join(' · ')
+    ? [country(geo.country), geo.region, geo.city]
+        .filter((x, i, a) => x && a.indexOf(x) === i)
+        .join(' · ')
     : t('位置未知', 'Unknown location');
   const known = net && net.kind !== 'unknown';
   const problem =
@@ -358,8 +426,16 @@ function App() {
       className="save-local"
       aria-label={t('保存到本机', 'Save locally')}
       title={t('保存到本机', 'Save locally')}
-      disabled={loading || (report.self && (report.ip !== own?.ip || runner.busy.length > 0))}
-      onClick={() => setSaveResult(history.save(report, runner.data, runner.stamp))}
+      disabled={
+        loading ||
+        (data === report && checks.active) ||
+        (report.self && (report.ip !== own?.ip || runner.busy.length > 0))
+      }
+      onClick={() =>
+        setSaveResult(
+          history.save(report, runner.data, runner.stamp, data === report ? checks.live : null),
+        )
+      }
     >
       <Save />
       {t('保存到本机', 'Save locally')}
@@ -468,7 +544,11 @@ function App() {
                   {t('完全开源', 'Open source')} · MIT
                 </a>
               </div>
-              <button className="privacy-summary" onClick={() => open('privacy')} aria-haspopup="dialog">
+              <button
+                className="privacy-summary"
+                onClick={() => open('privacy')}
+                aria-haspopup="dialog"
+              >
                 <ShieldCheck aria-hidden="true" />
                 {t(
                   '不收集任何用户行为数据 · 服务端不保存查询记录',
@@ -594,13 +674,13 @@ function App() {
                         <span className="sr">{copied ? t('已复制', 'Copied') : ''}</span>
                       </div>
                       <div className="chips">
-                        <span className="chip">{kindLabel(net?.kind, en)}</span>
+                        <span className="chip">{kindLabel(data.category.type, en)}</span>
                         <span
                           className={
                             'summary chip ' +
                             (!status
                               ? 'muted'
-                              : status.hits >= 3
+                              : status.hits >= 3 || checks.hits > 0
                                 ? 'high'
                                 : status.hits || status.nearby
                                   ? 'warn'
@@ -609,13 +689,15 @@ function App() {
                         >
                           {!status
                             ? t('暂无评分', 'No score')
-                            : status.hits >= 3
-                              ? t('多份名单命中', 'Multiple hits')
-                              : status.hits
-                                ? t('有名单记录', 'Listed')
-                                : status.nearby
-                                  ? t('同网段有风险记录', 'Subnet activity')
-                                  : t('未见风险记录', 'No list hits')}
+                            : checks.hits
+                              ? t('实时名单命中', 'Live listing')
+                              : status.hits >= 3
+                                ? t('多份名单命中', 'Multiple hits')
+                                : status.hits
+                                  ? t('有名单记录', 'Listed')
+                                  : status.nearby
+                                    ? t('同网段有风险记录', 'Subnet activity')
+                                    : t('IPsum 未命中', 'No IPsum hits')}
                         </span>
                       </div>
                       <button
@@ -634,7 +716,10 @@ function App() {
                       <Row label={t('所属机构', 'Organization')} value={net?.org || blanks} />
                     </dl>
                   </section>
-                  <Score report={data} show={() => open('rules')} t={t} />
+                  <Score report={data} checks={checks} show={() => open('rules')} t={t} />
+                  {data.self && own?.ip === data.ip && (
+                    <ExitOverview report={data} runner={runner} t={t} />
+                  )}
                   <div className="panel quick-actions">
                     {quickActions.map(([id, Icon, label]) => (
                       <button
@@ -662,10 +747,12 @@ function App() {
                       )}
                       {expanded === 'compare' && (
                         <div className="dashboard">
-                          <Compare key={data.ip} report={data} t={t} en={en} />
+                          <Compare key={data.ip} checks={checks} report={data} t={t} en={en} />
                         </div>
                       )}
-                      {expanded === 'registry' && <Registry key={data.ip} report={data} t={t} en={en} />}
+                      {expanded === 'registry' && (
+                        <Registry key={data.ip} report={data} t={t} en={en} />
+                      )}
                     </div>
                   )}
                   <section className="panel network">
@@ -708,7 +795,7 @@ function App() {
                       />
                     </dl>
                   </section>
-                  <LocationCard geo={data.location} place={geoText} t={t} />
+                  <LocationCard report={data} place={geoText} t={t} en={en} />
                   <section className="panel meta">
                     <h2>
                       <Database />
@@ -721,6 +808,7 @@ function App() {
                     <div className="databases">
                       {sources.map(([id, name]) => {
                         const Icon = sourceIcons[id];
+                        const version = data.versions[id];
                         return (
                           <div key={id} className="dataset">
                             <span>
@@ -728,7 +816,9 @@ function App() {
                             </span>
                             <div>
                               <strong>{name}</strong>
-                              <time dateTime={data.versions[id].date}>{data.versions[id].date}</time>
+                              <time dateTime={version?.date}>
+                                {version?.date ?? t('等待更新', 'Pending')}
+                              </time>
                             </div>
                           </div>
                         );
@@ -798,10 +888,10 @@ function App() {
                         <ArrowUpRight />
                       </a>
                     )}
-                    <small>{data?.versions[id].date}</small>
+                    <small>{data?.versions[id]?.date}</small>
                   </strong>
                   <p>{t(zh, eng)}</p>
-                  {data && (
+                  {data?.versions[id] && (
                     <small>
                       {data.versions[id].records.toLocaleString(en ? 'en-US' : 'zh-CN')}{' '}
                       {id === 'risk' ? t('个 /24 网段', '/24 blocks') : t('条记录', 'records')} ·{' '}
@@ -819,39 +909,49 @@ function App() {
             </>
           ) : tab === 'rules' ? (
             <>
-              <h3>{t('信誉分如何计算', 'Reputation score')} · v1</h3>
-              <p>
-                {t(
-                  '从 100 分开始，根据 IPsum 的名单命中数与同网段记录扣分。分数仅反映公开名单，不能保证访问体验或账号安全。',
-                  'Start at 100 and subtract the IPsum and subnet penalties. The result describes public list history only.',
-                )}
-              </p>
-              <dl>
-                {data?.risk && (
-                  <>
-                    <Row label={t('当前地址扣分', 'Address penalty')} value={'−' + data.risk.evidence} />
-                    <Row label={t('同网段扣分', 'Subnet penalty')} value={'−' + data.risk.nearby} />
-                  </>
-                )}
-              </dl>
-              <p>
-                {t(
-                  '当前地址命中 1、2、3–4、5 份及以上名单，分别扣 20、40、65、85 分。',
-                  'For 1, 2, 3–4, or 5+ lists, subtract 20, 40, 65, or 85 points.',
-                )}
-              </p>
-              <p>
-                {t(
-                  '同一 IPv4 /24 内其他标记地址达到 5、20、64 个，分别扣 3、8、15 分。只取最高一档。',
-                  'For 5, 20, or 64 other flagged addresses in the same /24, subtract 3, 8, or 15 points. Use the highest matching tier only.',
-                )}
-              </p>
-              <p>
-                {t(
-                  '机房属性不扣分。IPv6、名单过期或证据不足时暂停评分。',
-                  'Hosting carries no penalty. IPv6, stale lists or insufficient evidence return no score.',
-                )}
-              </p>
+              {data && <Breakdown report={data} checks={checks} t={t} en={en} />}
+              <details className="rules-list">
+                <summary>{t('完整规则与来源', 'Rules and sources')}</summary>
+                <p>
+                  {t(
+                    'IPsum 命中 1、2、3–4、至少 5 份分别扣 20、40、65、85 分。同一 /24 的其他标记地址达到 5、20、64 个分别扣 3、8、15 分，各取最高档。',
+                    'IPsum 1, 2, 3–4 or 5+ hits cost 20, 40, 65 or 85. For 5, 20 or 64 listed neighbors deduct 3, 8 or 15, highest tier only.',
+                  )}
+                </p>
+                <p>
+                  {t(
+                    '网络类型只计一次。VPN 扣 20，机房、CDN 或已知 Anycast 解析服务扣 15，企业网关扣 4。网络类型不代表违规记录。',
+                    'One network adjustment only. VPN −20, hosting, CDN or known anycast DNS −15, enterprise gateway −4. Classification alone is not an abuse report.',
+                  )}
+                </p>
+                <p>
+                  {t(
+                    'DB-IP 和登记地区不同扣 5，与 sapics 不同扣 4。CDN、已知 Anycast 或相应来源缺失时不作该项扣分。',
+                    'Deduct 5 for a DB-IP vs registry difference, 4 for DB-IP vs sapics. Skip missing comparisons, CDN and known anycast.',
+                  )}
+                </p>
+                <p>
+                  {t(
+                    '每项有效 DNSBL 命中再扣 12，一项命中最高 65 分，两项最高 40 分。最低 0 分。未启动、超时或失效的来源不计。',
+                    'Each verified DNSBL listing costs 12. Cap at 65 for one or 40 for two. Minimum 0. Missing or failed results have no effect.',
+                  )}
+                </p>
+                <p className="project-links">
+                  <a href="https://www.spamcop.net/bl.shtml" target="_blank" rel="noopener noreferrer">
+                    SpamCop
+                  </a>
+                  <a href="https://dronebl.org/docs/howtouse" target="_blank" rel="noopener noreferrer">
+                    DroneBL
+                  </a>
+                  <a
+                    href={repositoryUrl + '/blob/main/shared/quality.ts'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t('评分源码', 'Scoring code')}
+                  </a>
+                </p>
+              </details>
             </>
           ) : (
             <>
@@ -869,8 +969,8 @@ function App() {
               </p>
               <p>
                 {t(
-                  '普通查询不会把目标地址发送给数据供应商。仅在启动多库对照后，浏览器才把待查地址发给 ipwho.is 和 ipapi.is。本地开发预览通过 huarun.win 获取出口 IP。',
-                  'Standard lookups do not send addresses to data providers. Starting a comparison sends the address to ipwho.is and ipapi.is. Local development previews use huarun.win to detect the public IP.',
+                  '默认对照本站 DB-IP 和 sapics 快照，不外发目标。手动核验实时黑名单时，Cloudflare DNS、SpamCop 和 DroneBL 可看到反向查询地址。仅在启动多库对照后，浏览器才把待查地址发给 ipwho.is 和 ipapi.is。本地开发预览通过 huarun.win 获取出口 IP。',
+                  'Default DB-IP and sapics lookups stay on site. Live list checks send the reversed address via Cloudflare DNS to SpamCop and DroneBL. Starting a comparison sends the address to ipwho.is and ipapi.is. Local development previews use huarun.win to detect the public IP.',
                 )}
               </p>
               <p>

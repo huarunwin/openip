@@ -26,9 +26,11 @@ OpenIP 是一款完全开源的网页工具。可以查看公网出口、查询 
 
 仪表盘的网络检测、多库对照和注册查询会在操作栏下方展开，再点同一按钮可收起。保存后在当前页提示结果，查看历史记录可使用侧栏或手机底部导航。
 
-- **多库对照** 展开后先显示 DB-IP、OpenASN、本地质量分析。点击「开始对照」才将目标地址分别发给 ipwho.is 和 ipapi.is。服务失败不影响本地数据，地区、城市名称和 ASN 各自比较，少于两个有效结果就显示来源不足。城市译名、网络调度和数据更新时间都会影响结果。
+- **多库对照** 默认用本站的 DB-IP City Lite 和 sapics user-country 对照国家或地区，另列 RIR 登记地。城市仍由 DB-IP 提供。点击「开始对照」才将目标地址分别发给 ipwho.is 和 ipapi.is。服务失败不影响本地数据，地区、城市名称和 ASN 各自比较，少于两个有效结果就显示来源不足。城市译名、网络调度和数据更新时间都会影响结果。
+- **实时黑名单** 在「查看明细」或「多库对照」中点击「核验黑名单」后，浏览器才通过 Cloudflare DNS over HTTPS 查询 SpamCop 和 DroneBL。查询域名包含顺序反转的 IPv4 地址，可还原为目标地址。Cloudflare 可看到浏览器出口和查询内容，名单服务可能收到对应域名。切换或重新查询地址会清除本次核验结果。
+- **多出口对照** 查看当前出口时，点击仪表盘的「对照出口」可就地比较本站连接和两个外部服务的 IPv4、IPv6 结果。只比较同一协议的有效响应，出现差异时提示可能分流。手动查询其他地址时隐藏此项。
 - **网络检测** 重新获取本机出口，手动查询的 IP 不参与本机测试。出口变化会清空上一组测量。一键检测覆盖下面表格的前四项，测速需单独启动。时区、浏览器语言、平台和屏幕信息仅在本机处理。各项可以单独重测或停止。
-- **历史记录** 浏览器默认不保存查询。点击「保存到本机」并确认后，将地址、结果摘要及已完成测试的时间等保存在当前站点的 localStorage（`openip:snapshots:v1`，最多 20 条）。本机检测记录可能包含 DNS 解析器和 WebRTC 公网地址，手动查询不会附上这些信息。可以对比任意两条、复查地址、删除或清空。共用设备和同源脚本可能读取这些数据。
+- **历史记录** 浏览器默认不保存查询。点击「保存到本机」并确认后，将地址、评分版本、结果摘要及已完成测试的时间等保存在当前站点的 localStorage（`openip:snapshots:v1`，最多 20 条）。如已核验黑名单，还会保存各来源的结果和时间。本机检测记录可能包含 DNS 解析器和 WebRTC 公网地址，手动查询不会附上这些信息。可以对比任意两条、复查地址、删除或清空。共用设备和同源脚本可能读取这些数据。
 - **工具箱** 使用 RDAP 查询 IP、ASN 和域名的注册资料，ASN 额外查询 RIPEstat。浏览器从 ARIN、Verisign 或 rdap.org 发起，跳转受 CSP 白名单限制，部分域名注册局没有可用的跨域接口。批量查询会去重，单次最多 10 个地址，并发 2 个。子网计算器支持 IPv4、IPv6 及内网地址，使用 BigInt 在本机计算。
 
 | 检测 | 连接的服务 | 结果含义 |
@@ -46,12 +48,24 @@ DNS 与 WebRTC 测试可能让相应服务看到不同于网页出口的解析�
 | 数据 | 上游 | 使用方式 |
 | --- | --- | --- |
 | 城市 | [IP Geolocation by DB-IP](https://db-ip.com/) 的 [City Lite](https://db-ip.com/db/download/ip-to-city-lite)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 月度 CSV，提取地区、城市和参考坐标，转换为压缩区间索引 |
+| 国家或地区 | [sapics user-country](https://github.com/sapics/ip-location-db/tree/main/user-country)，[PDDL](https://opendatacommons.org/licenses/pddl/1-0/) | 每日检查 IPv4 和 IPv6 的 CSV，使用发布文件的 UTC 更新时间。只用于国家或地区对照 |
 | 自治系统与网络类型 | [OpenASN Core](https://github.com/openasn/openasn) 和 [ipverse](https://github.com/ipverse/as-metadata) | 读取 SQLite 的 IPv4、IPv6 区间，机构名缺失时用 ipverse 补充 |
 | 地址登记 | [五大区域互联网注册机构](https://www.nro.net/about/rirs/statistics/) | 读取 delegated extended，忽略歧义重叠，显示五份快照中最早的日期 |
 | 信誉 | [IPsum](https://github.com/stamparm/ipsum) | 仅 IPv4，保留每个地址的原始名单命中数和同一 /24 下其他被标记地址数 |
+| 实时黑名单 | [SpamCop](https://www.spamcop.net/bl.shtml)、[DroneBL](https://dronebl.org/docs/howtouse) | 按需查询 IPv4，每个来源独立验证阳性、阴性对照和目标响应，标注核验时间 |
 | 地图 | [world-atlas](https://github.com/topojson/world-atlas) 的 Natural Earth 陆地轮廓 | 构建时生成静态 SVG 点阵 |
 
-地址登记、网络类型、IP 定位是独立的估计依据。三者无法证明物理住址、原生 IP 或住宅接入。OpenIP v1 信誉分从 100 分起，当前地址命中 1、2、3–4、至少 5 份名单，分别扣 20、40、65、85 分。同一 /24 其他标记地址达到 5、20、64 个分别扣 3、8、15 分，各项只取最高档。机房属性不扣分。IPv6、名单日期超过四天或证据不足时不显示分数。分数只用于解读公开名单。
+### 如何读懂质量分
+
+OpenIP v2 分开展示名单分、基础质量分和手动联网核验后的分数。「查看明细」列出每项扣分及其来源，快照显示发布日期，实时核验显示查询时间。[评分代码](shared/quality.ts) 和 [名单规则](worker/query.ts) 随项目公开。分数越高表示按这些规则扣分越少，最低为 0 分。分数不能证明地址安全、属于家庭宽带或能访问某项服务。
+
+1. **名单分** 从 100 分起，IPsum 记录命中 1、2、3–4、至少 5 份名单时分别扣 20、40、65、85 分。同一 `/24` 下的其他标记地址达到 5、20、64 个时分别扣 3、8、15 分。每项只取最高档。保留这个分数方便与 v1 比较。
+2. **基础质量分** 从名单分中扣除网络类型和地区差异两类分数。网络类型只取一项，VPN 扣 20 分，数据中心、CDN 或已识别的公共 Anycast DNS 扣 15 分，企业网关扣 4 分，其余不扣。DB-IP 与登记国家或地区不同时扣 5 分，与 sapics 不同时再扣 4 分。CDN 与已识别的 Anycast 地址可在多地提供服务，免除这两项地区扣分。缺失的地区不参与比较，超过 7 天的 sapics 数据也不参与。
+3. **联网核验** 每个有效命中的实时来源另扣 12 分。命中一个时最高 65 分，命中两个时最高 40 分。每个来源限时 8 秒，超时、对照失败或响应异常显示无法核验。未核验或无法核验的来源不影响分数，也不算作未命中。名单可能重叠，命中次数不代表独立事件数。
+
+IPsum 仅覆盖 IPv4。IPv6、IPsum 快照超过 4 天，或既没有 ASN 也没有当前地址命中记录时，不给出质量分。仍可查看已有定位和网络资料。
+
+公共 DNS 的识别范围只包含 [Google](https://developers.google.com/speed/public-dns/docs/using/)、[Cloudflare](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) 和 [Quad9](https://quad9.net/service/addresses-and-features/) 公布的部分解析地址，逐个精确匹配，未覆盖全部 Anycast 服务。相同 ASN 下其他地址沿用 OpenASN 的网络信息。登记地、定位和接入类型各有局限，不能由此确定单次请求的物理节点或个人住址。
 
 ## 本地运行
 
@@ -69,7 +83,7 @@ npm test
 
 ```sh
 python3 scripts/update.py prepare --seed --dir data/bootstrap
-cat schema.sql data/bootstrap/{geo,asn,reg,risk}.sql > data/bootstrap.sql
+cat schema.sql data/bootstrap/{geo,asn,reg,risk,country}.sql > data/bootstrap.sql
 npx wrangler d1 execute ipx --local --file data/bootstrap.sql
 npm run dev -- --port 4000 --no-show-interactive-dev-session
 ```
@@ -108,8 +122,10 @@ npm run test:browser -- https://huarun.win
 npm run test:live
 ```
 
-[数据工作流](.github/workflows/data.yml) 每日 05:23 UTC 调度，也可在 Actions 中手动执行。当前月份的城市库已存在时跳过下载。校验来源日期、记录数、区间顺序、OpenASN SHA-256 和解压后 DB-IP SHA-1。某个来源失败时保留其旧数据，其他通过校验的来源可以独立更新，工作流会标记失败。
+[数据工作流](.github/workflows/data.yml) 每日 05:23 UTC 调度，也可在 Actions 中手动执行。当前月份的城市库已存在时跳过下载。校验来源日期、记录数、区间顺序、OpenASN 与 sapics 发布文件的 SHA-256、解压后 DB-IP 的 SHA-1。某个来源失败时保留其旧数据，其他通过校验的来源可以独立更新，工作流会标记失败。
 
-每组数据使用两个槽位，页按地址族和固定宽度的十六进制起点排序。Worker 在一条 SQL 中取得当前版本和四组候选页，再按区间查找。发布任务只把有变化的压缩页写入备用槽，逐页验 SHA-256，最后核对完整版本摘要、总页数和记录数，再原子切换该组数据。首次填充备用槽可能上传全部页。上传中断可重跑。
+已有四组数据的实例应先部署兼容四组和五组数据的 v2 Worker，再手动运行一次数据工作流。无需重建数据库。首次同步时，新的国家库在校验完成前不参与查询，完成后可在「数据来源」检查 sapics 的日期和记录数。
 
-生产异常时先检查最近一次工作流和页面数据版本。代码可通过 Cloudflare 的部署记录回滚至已验证的 OpenIP 版本。若已经切换了错误的数据，先暂停更新，再查验 D1 Time Travel 的恢复时间点。备用槽可能已部分更新，不能盲目切换。数据库恢复影响全部四组数据，需要另行确认。
+每组数据使用两个槽位，页按地址族和固定宽度的十六进制起点排序。Worker 在一条 SQL 中取得当前版本和五组候选页，再按区间查找。发布任务只把有变化的压缩页写入备用槽，逐页验 SHA-256，最后核对完整版本摘要、总页数和记录数，再原子切换该组数据。首次填充备用槽可能上传全部页。上传中断可重跑。
+
+生产异常时先检查最近一次工作流和页面数据版本。开始写入第五组数据后，代码只能回滚至已验证且兼容五组数据的版本。v1 要求恰好四组数据，回滚到 v1 会导致查询失败。若已经切换了错误的数据，先暂停更新，再查验 D1 Time Travel 的恢复时间点。备用槽可能已部分更新，不能盲目切换。数据库恢复影响全部五组数据，需要另行确认。

@@ -1,5 +1,7 @@
 import { parseAddress, type Report } from '../worker/query.ts';
 import type { Measurements, TestName } from './measure.ts';
+import type { LiveCheck } from './blocklists.ts';
+import { withLiveEvidence } from '../shared/quality.ts';
 import { object } from './client.ts';
 
 export const historyKey = 'openip:snapshots:v1';
@@ -12,7 +14,9 @@ export const fields = [
   'asn',
   'org',
   'kind',
+  'model',
   'score',
+  'dnsbl',
   'hits',
   'neighbors',
   'date',
@@ -35,7 +39,12 @@ export type Snapshot = {
   stamp: Partial<Record<TestName, number>>;
 };
 
-export function snapshot(report: Report, data: Measurements, stamp: Snapshot['stamp']): Snapshot {
+export function snapshot(
+  report: Report,
+  data: Measurements,
+  stamp: Snapshot['stamp'],
+  live?: LiveCheck | null,
+): Snapshot {
   const { ip, self, location, network, risk } = report;
   const values: Snapshot['values'] = {
     ip,
@@ -43,15 +52,25 @@ export function snapshot(report: Report, data: Measurements, stamp: Snapshot['st
     city: location?.city,
     asn: network?.asn ? 'AS' + network.asn : undefined,
     org: network?.org,
-    kind: network?.kind,
+    kind: report.category?.type ?? network?.kind,
+    model: risk?.version ? 'v' + risk.version : undefined,
     score: risk?.score.toString(),
     hits: risk?.hits.toString(),
     neighbors: risk?.neighbors.toString(),
     date: risk ? report.versions.risk.date : undefined,
   };
+  if (live && live.ip === ip) {
+    const hits = live.results.filter((r) => r.status === 'listed').length;
+    if (risk) values.score = String(withLiveEvidence(risk.score, hits).score);
+    values.dnsbl =
+      live.results.map((r) => r.name + ' · ' + r.status).join('\n') +
+      '\n' +
+      new Date(live.at).toISOString();
+  }
   if (self) {
     const { exits, resolvers, webRTC, connectivity, speed } = data;
-    if (exits) values.exits = exits.map((r) => r.source + ' v' + r.v + ' · ' + (r.ip || '—')).join('\n');
+    if (exits)
+      values.exits = exits.map((r) => r.source + ' v' + r.v + ' · ' + (r.ip || '—')).join('\n');
     if (resolvers)
       values.dns =
         resolvers.lookups +
@@ -69,7 +88,8 @@ export function snapshot(report: Report, data: Measurements, stamp: Snapshot['st
         .join('\n');
     if (speed) {
       for (const k of ['download', 'upload', 'latency', 'jitter'] as const) {
-        if (speed[k] != null) values[k] = speed[k] + (k === 'download' || k === 'upload' ? ' Mbps' : ' ms');
+        if (speed[k] != null)
+          values[k] = speed[k] + (k === 'download' || k === 'upload' ? ' Mbps' : ' ms');
       }
       if (speed.loss) values.loss = speed.loss.percent + '%';
     }

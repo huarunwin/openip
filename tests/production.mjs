@@ -68,8 +68,15 @@ for (const [ip, asn] of [
   assert.ok(!r.self);
   assert.equal(r.network.asn, asn);
   assert.equal(r.ip, ip);
+  assert.equal(r.category.type, 'anycast');
+  assert.ok(r.geography.secondary);
+  if (r.risk) {
+    assert.equal(r.risk.version, 2);
+    assert.equal(r.risk.networkPenalty, 15);
+    assert.equal(r.risk.score, Math.max(0, r.risk.listScore - 15));
+  }
   assert.equal(r.risk === null, ip.includes(':'));
-  assert.deepEqual(Object.keys(r.versions).sort(), ['asn', 'geo', 'reg', 'risk']);
+  assert.deepEqual(Object.keys(r.versions).sort(), ['asn', 'country', 'geo', 'reg', 'risk']);
 }
 if (
   existsSync('data/ipsum.txt') &&

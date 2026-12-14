@@ -29,11 +29,15 @@ try {
     });
     const lookup = async (value) => {
       await page.locator('input').fill(value);
-      const pending = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === 'POST');
+      const pending = page.waitForResponse(
+        (r) => r.url() === endpoint && r.request().method() === 'POST',
+      );
       await page.locator('input').press('Enter');
       return await pending;
     };
-    const initial = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === 'POST');
+    const initial = page.waitForResponse(
+      (r) => r.url() === endpoint && r.request().method() === 'POST',
+    );
     const traced = local ? page.waitForResponse((r) => r.url() === trace) : null;
     const html = await page.goto(endpoint, { waitUntil: 'domcontentloaded' });
     assert.equal(html.status(), 200);
@@ -51,6 +55,8 @@ try {
     assert.ok((await page.locator('.address strong').textContent()) === result.ip, 'Wrong IP rendered');
     assert.match(await page.locator('.eyebrow').textContent(), /当前出口/);
     assert.equal(await page.evaluate(() => localStorage.getItem('openip:snapshots:v1')), null);
+    assert.equal(await page.locator('.check-exits').count(), 1);
+    assert.equal(await page.locator('.exit-grid').count(), 0);
     const repository = page.locator('.repository-link');
     const url = 'https://github.com/huarunwin/openip';
     assert.ok(await repository.isVisible());
@@ -72,7 +78,12 @@ try {
     const resp = await lookup('8.8.8.8');
     assert.equal(resp.status(), 200);
     assert.match(resp.headers()['cache-control'], /no-store/);
-    assert.equal((await resp.json()).network.asn, 15169);
+    const eight = await resp.json();
+    assert.equal(eight.network.asn, 15169);
+    assert.equal(eight.category.type, 'anycast');
+    assert.equal(eight.risk.version, 2);
+    assert.equal(eight.risk.networkPenalty, 15);
+    assert.equal(eight.geography.secondary, 'US');
     await page.getByText('AS15169', { exact: true }).waitFor();
     await page.waitForFunction(() =>
       Array.from(document.images).every((i) => i.complete && i.naturalWidth),
@@ -80,13 +91,22 @@ try {
     if (process.env.SHOTS)
       await page.screenshot({ path: process.env.SHOTS + '/' + width + '.png', fullPage: true });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    assert.equal(await page.locator('.exit-overview').count(), 0);
+    assert.match(await page.locator('.geo-sources').innerText(), /sapics/);
+    assert.match(await page.locator('.chips').innerText(), /Anycast/);
+    assert.ok(
+      (await page.locator('.reputation .figure').innerText()).startsWith(String(eight.risk.score)),
+    );
     await page.locator('.address button').click();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '8.8.8.8');
     await page.locator('.help').click();
     await page.locator('dialog[open]').waitFor();
+    assert.match(await page.locator('.bill').innerText(), /−15/);
+    assert.equal(await page.locator('.breakdown .run-live').count(), 1);
+    assert.ok(await page.locator('dialog').evaluate((d) => d.scrollWidth <= d.clientWidth + 1));
     await page.keyboard.press('Escape');
     await page.locator('.meta button').click();
-    assert.equal(await page.locator('dialog .source').count(), 4);
+    assert.equal(await page.locator('dialog .source').count(), 5);
     await page.locator('dialog button').click();
     await page.locator('.actions button').first().click();
     await page.locator('.actions button').last().click();

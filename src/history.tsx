@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { LiveCheck } from './blocklists.ts';
 import { Archive, ArrowUpRight, Columns2, History, Trash2 } from 'lucide-react';
 import {
   fields,
@@ -51,7 +52,7 @@ export function useHistory(t: T) {
       return false;
     }
   }
-  function save(report: Report, data: Measurements, stamp: Snapshot['stamp']) {
+  function save(report: Report, data: Measurements, stamp: Snapshot['stamp'], live?: LiveCheck | null) {
     const message = report.self
       ? t(
           '将当前 IP 和已完成的网络检测结果（含解析器和 WebRTC 公网地址）保存在本机？',
@@ -62,11 +63,14 @@ export function useHistory(t: T) {
       !window.confirm(
         message +
           '\n' +
-          t('仅保留最近 20 条，可随时删除。', 'Only the last 20 are kept. You can delete them anytime.'),
+          t(
+            '仅保留最近 20 条，可随时删除。',
+            'Only the last 20 are kept. You can delete them anytime.',
+          ),
       )
     )
       return null;
-    return update((items) => [snapshot(report, data, stamp), ...items]);
+    return update((items) => [snapshot(report, data, stamp, live), ...items]);
   }
   function remove(id?: string) {
     if (
@@ -121,7 +125,9 @@ export function HistoryPage({
     asn: 'ASN',
     org: t('所属机构', 'Organization'),
     kind: t('网络类型', 'Network'),
-    score: t('信誉分', 'Reputation'),
+    model: t('评分版本', 'Score version'),
+    score: t('快照分数', 'Snapshot score'),
+    dnsbl: t('实时黑名单', 'Live blocklists'),
     hits: t('名单命中', 'List hits'),
     neighbors: t('同段标记', 'Listed neighbors'),
     date: t('名单日期', 'List date'),

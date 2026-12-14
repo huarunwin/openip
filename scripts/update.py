@@ -25,8 +25,8 @@ else:
 
 ENDPOINT = "https://huarun.win/ip"
 OPENASN = "https://github.com/openasn/openasn/releases/download/latest/"
-ORDER = ("risk", "reg", "asn", "geo")
-MAX_AGE = {"risk": 3, "reg": 8, "asn": 10, "geo": 45}
+ORDER = ("risk", "reg", "asn", "geo", "country")
+MAX_AGE = {"risk": 3, "reg": 8, "asn": 10, "geo": 45, "country": 7}
 
 
 def download(url, dest):
@@ -83,8 +83,36 @@ def check_age(name, text):
         raise ValueError(f"{name} publication date out of bounds: {text}")
 
 
+def country_asset(release):
+    matches = [a for a in release["assets"] if a["name"] == "user-country.csv"]
+    if len(matches) != 1 or release.get("tag_name") != "latest":
+        raise ValueError("missing sapics country release")
+    entry = matches[0]
+    digest = entry.get("digest", "")
+    if not re.fullmatch("sha256:[0-9a-f]{64}", digest):
+        raise ValueError("invalid sapics SHA-256")
+    date = dt.datetime.fromisoformat(entry["updated_at"]).astimezone(dt.UTC).date()
+    return date.isoformat(), digest[7:]
+
+
 def fetch(root, name, since=None):
-    if name == "risk":
+    if name == "country":
+        # Strictly fixed URLs. A release rollover between the two requests fails closed.
+        release = download(
+            "https://api.github.com/repos/sapics/ip-location-db/releases/tags/latest",
+            root / "release.json",
+        )
+        date, sha = country_asset(json.loads(release.read_bytes()))
+        check_age(name, date)
+        csv = download(
+            "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.csv",
+            root / "user-country.csv",
+        )
+        with csv.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
+                raise ValueError("sapics SHA-256 mismatch")
+        (root / "country.date").write_text(date)
+    elif name == "risk":
         download(
             "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt",
             root / "ipsum.txt",
@@ -207,8 +235,10 @@ def post(message):
 
 def status():
     result = {row["family"]: row for row in post({"mode": "status"})["datasets"]}
-    if set(result) != set(ORDER):
-        raise ValueError("expected all four datasets on the server")
+    if set(result) not in (set(ORDER), set(ORDER) - {"country"}):
+        raise ValueError(
+            "expected geo, asn, reg, risk and optionally country on the server"
+        )
     return result
 
 
