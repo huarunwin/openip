@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ipx",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-05-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "ratelimits": [{ "name": "QUERIES", "namespace_id": "91648172", "simple": { "limit": 48, "period": 60 } }],
+  "routes": [
+    { "pattern": "https://huarun.win/ip", "zone_name": "huarun.win" },
+    { "pattern": "https://huarun.win/ip/*", "zone_name": "huarun.win" }
+  ],
+  "d1_databases": [{ "binding": "DB", "database_name": "ipx", "database_id": "61fcdabb-f870-476c-89a3-ebd8b3470f84" }],
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "none",
+    "html_handling": "none",
+    "run_worker_first": ["/*","!/ip/assets/*","!/*.png","!/*.jpg","!/*.jpeg","!/*.webp","!/*.avif","!/*.gif","!/*.svg","!/*.ico"]
+  }
+}
