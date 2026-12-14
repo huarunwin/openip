@@ -1,4 +1,13 @@
-import { dnsId, dnsZone, echoURL, probes, speedOrigin, websites } from '../shared/targets.ts';
+import {
+  dnsId,
+  dnsZone,
+  echoURL,
+  probes,
+  speedOrigin,
+  stunSources,
+  websites,
+} from '../shared/targets.ts';
+import ipaddr from 'ipaddr.js';
 import { parseAddress } from '../worker/query.ts';
 import type { Resolver } from '../worker/dns.ts';
 import { cleanRequest, post } from './client.ts';
@@ -56,37 +65,62 @@ export async function resolvers(signal: AbortSignal) {
   return first.lookups < hosts.length ? read() : first;
 }
 
-export async function webRTC(signal: AbortSignal) {
-  const peer = new RTCPeerConnection({
-    iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }],
-  });
-  const visible = new Set<string>();
-  let privateCount = 0;
-  let masked = false;
+async function collectIce(url: string, signal: AbortSignal, observe: (c: RTCIceCandidate) => void) {
+  const peer = new RTCPeerConnection({ iceServers: [{ urls: url }] });
+  const until = deadline(signal, 6500);
   try {
-    const gathering = new Promise<void>((resolve) => {
-      peer.onicecandidate = ({ candidate }) => {
-        if (!candidate) {
-          resolve();
-          return;
-        }
-        const value = candidate.address || candidate.candidate.split(' ')[4] || '';
-        const ip = parseAddress(value);
-        if (ip) visible.add(ip.ip);
-        else if (value.endsWith('.local')) masked = true;
-        else if (value && candidate.type === 'host') privateCount++;
-      };
-      signal.addEventListener('abort', () => resolve(), { once: true });
-    });
     peer.createDataChannel('openip');
-    await peer.setLocalDescription(await peer.createOffer());
-    await Promise.race([gathering, pause(6000)]);
-    signal.throwIfAborted();
-    return { ips: [...visible], privateCount, masked };
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        until.removeEventListener('abort', finish);
+        resolve();
+      };
+      peer.onicecandidate = ({ candidate }) => (candidate ? observe(candidate) : finish());
+      until.addEventListener('abort', finish, { once: true });
+      Promise.resolve(peer.createOffer())
+        .then((offer) => {
+          if (!until.aborted) return peer.setLocalDescription(offer);
+        })
+        .catch(finish);
+    });
   } finally {
     peer.onicecandidate = null;
     peer.close();
   }
+}
+
+// A separate peer for each server keeps candidates attributable to their source.
+export async function webRTC(signal: AbortSignal) {
+  signal.throwIfAborted();
+  const visible = new Set<string>(),
+    local = new Set<string>();
+  let masked = false;
+  const sources = await Promise.all(
+    stunSources.map(async ([name, url]) => {
+      const reflected = new Set<string>();
+      try {
+        await collectIce(url, signal, (candidate) => {
+          const value = candidate.address || candidate.candidate?.split(' ')[4] || '';
+          const ip = parseAddress(value);
+          if (ip) {
+            visible.add(ip.ip);
+            // Even a public host candidate does not prove the STUN server responded.
+            if (candidate.type === 'srflx') reflected.add(ip.ip);
+          } else if (/\.local\.?$/i.test(value)) masked = true;
+          else if (candidate.type === 'host' && ipaddr.isValid(value)) {
+            const a = ipaddr.process(value);
+            if (['linkLocal', 'private', 'uniqueLocal', 'carrierGradeNat'].includes(a.range()))
+              local.add(a.toString());
+          }
+        });
+      } catch {
+        // Disabled or unavailable peers leave the other sources intact.
+      }
+      return { name, ips: [...reflected] };
+    }),
+  );
+  signal.throwIfAborted();
+  return { ips: [...visible], privateCount: local.size, masked, sources };
 }
 
 export async function connectivity(signal: AbortSignal) {
@@ -110,16 +144,17 @@ export async function connectivity(signal: AbortSignal) {
   );
 }
 
-export function timing(samples: number[]) {
-  if (!samples.length) return { latency: null, jitter: null };
+function median(samples: number[]) {
   const sorted = [...samples].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
+  const n = sorted.length;
+  return (sorted[Math.floor(n / 2)] + sorted[Math.floor((n - 1) / 2)]) / 2;
+}
+
+export function timing(samples: number[]) {
   const differences = samples.slice(1).map((x, i) => Math.abs(x - samples[i]));
   return {
-    latency: Math.round((sorted[mid] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2),
-    jitter: differences.length
-      ? Math.round(differences.reduce((a, b) => a + b, 0) / differences.length)
-      : null,
+    latency: samples.length ? Math.round(median(samples)) : null,
+    jitter: differences.length ? Math.round(median(differences)) : null,
   };
 }
 
@@ -139,58 +174,91 @@ async function transfer(bytes: number, up: boolean, signal: AbortSignal) {
   return Math.max(0.1, performance.now() - start);
 }
 
-async function bandwidth(sizes: number[], up: boolean, signal: AbortSignal) {
-  // Preserve a short sample if a longer transfer cannot finish on this connection.
-  let rate: number | null = null;
-  for (const bytes of sizes) {
+export type SpeedPhase = 'latency' | 'download' | 'upload' | 'loss';
+export type Progress = (phase: SpeedPhase, round: number) => void;
+async function bandwidth(bytes: number, up: boolean, signal: AbortSignal, progress?: Progress) {
+  const rates: number[] = [];
+  for (let i = 1; i <= 4; i++) {
+    progress?.(up ? 'upload' : 'download', i);
     try {
       const ms = await transfer(bytes, up, signal);
-      rate = Math.round(((bytes * 8) / (ms * 1000)) * 10) / 10;
-      if (ms > 2400) break;
+      rates.push((bytes * 8) / (ms * 1000));
+      if (ms > 4000 && rates.length >= 2) break;
     } catch {
       signal.throwIfAborted();
-      break;
+      if (i >= 2) break;
     }
   }
-  return rate;
+  const n = rates.length;
+  const rounded = (r: number) => Math.round(r * 10) / 10;
+  return {
+    samples: n,
+    bytes: bytes * n,
+    min: n ? rounded(Math.min(...rates)) : null,
+    max: n ? rounded(Math.max(...rates)) : null,
+    median: n ? rounded(median(rates)) : null,
+  };
 }
 
-// Count round trips of unique, unreliable QUIC datagrams, never HTTP failures.
+// First establish a working echo path. Neither handshake errors nor HTTP
+// failures are datagram loss. Ignore duplicates, warm-up traffic and unsent ids.
 export async function packetLoss(signal: AbortSignal) {
+  signal.throwIfAborted();
   if (typeof WebTransport === 'undefined') return null;
   const wt = new WebTransport(echoURL);
   void wt.closed.catch(() => {});
-  const timeout = deadline(signal, 7500);
+  const timeout = deadline(signal, 9500);
   const expired = new Promise<never>((_, reject) => {
     if (timeout.aborted) reject(timeout.reason);
     else timeout.addEventListener('abort', () => reject(timeout.reason), { once: true });
   });
   async function echo() {
     await wt.ready;
+    timeout.throwIfAborted();
     const reader = wt.datagrams.readable.getReader();
     const writer = wt.datagrams.writable.getWriter();
     const received = new Set<number>();
     const total = 20;
+    let sent = 0,
+      ready = false,
+      ended = false,
+      failed = false;
     const listen = (async () => {
       try {
         while (received.size < total) {
           const { value, done } = await reader.read();
           if (done) break;
-          if (value?.length === 2 && value[0] === 88 && value[1] < total) received.add(value[1]);
+          if (value?.length !== 2 || value[0] !== 88) continue;
+          if (value[1] === 255) ready = true;
+          else if (ready && value[1] < sent) received.add(value[1]);
         }
       } catch {
-        /* Closing a transport interrupts an outstanding read. */
+        failed = true;
+      } finally {
+        ended = true;
       }
     })();
+    for (let round = 0; round < 2 && !ready && !ended; round++) {
+      timeout.throwIfAborted();
+      await writer.write(Uint8Array.of(88, 255));
+      for (let i = 0; i < 15 && !ready && !ended; i++) await pause(50);
+    }
+    if (!ready || ended) return null;
     for (let i = 0; i < total; i++) {
       timeout.throwIfAborted();
+      if (ended) return null;
+      sent++;
       await writer.write(Uint8Array.of(88, i));
       await pause(45);
     }
-    await Promise.race([pause(1600), listen]);
+    await Promise.race([pause(1800), listen]);
     timeout.throwIfAborted();
-    if (!received.size) return null;
-    return { sent: total, received: received.size, percent: Math.round(100 * (1 - received.size / total)) };
+    if (failed || !received.size) return null;
+    return {
+      sent,
+      received: received.size,
+      percent: Math.round(((sent - received.size) * 100) / sent),
+    };
   }
   try {
     return await Promise.race([echo(), expired]);
@@ -199,9 +267,11 @@ export async function packetLoss(signal: AbortSignal) {
   }
 }
 
-export async function speed(signal: AbortSignal) {
+export async function speed(signal: AbortSignal, progress?: Progress) {
   const samples: number[] = [];
   for (let i = 0; i < 8; i++) {
+    signal.throwIfAborted();
+    progress?.('latency', i);
     try {
       const ms = await transfer(0, false, signal);
       if (i > 0) samples.push(ms);
@@ -209,13 +279,27 @@ export async function speed(signal: AbortSignal) {
       signal.throwIfAborted();
     }
   }
-  const download = await bandwidth([500_000, 4_500_000], false, signal);
-  const upload = await bandwidth([250_000, 1_750_000], true, signal);
+  const down = await bandwidth(1_250_000, false, signal, progress);
+  const up = await bandwidth(500_000, true, signal, progress);
+  progress?.('loss', 1);
   const loss = await packetLoss(signal).catch(() => null);
   signal.throwIfAborted();
-  return { ...timing(samples), samples: samples.length, download, upload, loss };
+  return {
+    ...timing(samples),
+    samples: samples.length,
+    download: down.median,
+    upload: up.median,
+    down,
+    up,
+    loss,
+    transport: typeof WebTransport !== 'undefined',
+  };
 }
 
 export const measurements = { exits, resolvers, webRTC, connectivity, speed };
 export type TestName = keyof typeof measurements;
-export type Measurements = { [K in TestName]?: Awaited<ReturnType<(typeof measurements)[K]>> };
+export const privacyTests = ['exits', 'resolvers', 'webRTC'] as const;
+export type Measurements = { [K in TestName]?: Awaited<ReturnType<(typeof measurements)[K]>> } & {
+  // A single retest invalidates any previous combined score.
+  privacyRun?: 'combined' | (typeof privacyTests)[number];
+};

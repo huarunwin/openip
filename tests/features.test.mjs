@@ -229,8 +229,11 @@ test('median HTTP timing and adjacent jitter are independent from datagram loss'
 test('QUIC counts distinct echoes, reports no estimate for zero, and can stop during handshake', async (t) => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'WebTransport');
   t.after(() =>
-    original ? Object.defineProperty(globalThis, 'WebTransport', original) : delete globalThis.WebTransport,
+    original
+      ? Object.defineProperty(globalThis, 'WebTransport', original)
+      : delete globalThis.WebTransport,
   );
+  const writes = [];
   let echo = true,
     closed = 0;
   class Transport {
@@ -244,7 +247,8 @@ test('QUIC counts distinct echoes, reports no estimate for zero, and can stop du
       }),
       writable: new WritableStream({
         write: (value) => {
-          if (echo && value[1] % 4 !== 0) {
+          writes.push(value[1]);
+          if (echo && (value[1] === 255 || (echo === true && value[1] % 4 !== 0))) {
             this.controller.enqueue(value);
             this.controller.enqueue(value);
           }
@@ -259,15 +263,20 @@ test('QUIC counts distinct echoes, reports no estimate for zero, and can stop du
   globalThis.WebTransport = Transport;
   const c = new AbortController();
   assert.deepEqual(await packetLoss(c.signal), { sent: 20, received: 15, percent: 25 });
+  assert.deepEqual(writes.splice(0), [255, ...Array.from({ length: 20 }, (_, i) => i)]);
   echo = false;
   assert.equal(await packetLoss(c.signal), null);
+  assert.deepEqual(writes.splice(0), [255, 255]);
+  echo = 'warmup-only';
+  assert.equal(await packetLoss(c.signal), null);
+  assert.equal(writes.length, 21);
   globalThis.WebTransport = class extends Transport {
     ready = new Promise(() => {});
   };
   const task = packetLoss(c.signal);
   c.abort();
   await assert.rejects(task);
-  assert.equal(closed, 3);
+  assert.equal(closed, 4);
 });
 test('manual lookups never inherit local DNS, WebRTC, speed or timestamps', () => {
   const report = {

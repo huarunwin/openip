@@ -41,6 +41,7 @@ import {
 import type { Report } from '../worker/query.ts';
 import { queryIP, kindLabel, labelCountry, type T } from './client.ts';
 import { Diagnostics, useDiagnostics } from './diagnostics.tsx';
+import { PrivacyMetric } from './privacy-ui.tsx';
 import { Registry, Tools } from './tools.tsx';
 import { HistoryPage, useHistory } from './history.tsx';
 import { Breakdown, ExitOverview, useLiveChecks } from './quality.tsx';
@@ -139,8 +140,10 @@ function Score({
   t,
   show,
   checks,
+  privacyCard,
 }: {
   report: Report;
+  privacyCard?: React.ReactNode;
   t: T;
   show: () => void;
   checks: ReturnType<typeof useLiveChecks>;
@@ -200,47 +203,51 @@ function Score({
           )}
         </svg>
       </section>
-      <section className="panel subnet">
-        <h2>
-          <Grid3X3 />
-          {t('网段风险', 'Subnet risk')}
-          {report.v === 4 && <span className="scope">/24</span>}
-        </h2>
-        <div className="figure">
-          {r ? (
-            <>
-              {r.neighbors}
-              <small>/ 255</small>
-            </>
-          ) : (
-            blanks
-          )}
-        </div>
-        <p>{r ? t('同网段其他标记地址', 'Other flagged IPs') : t('暂无网段数据', 'No subnet data')}</p>
-        <svg
-          className={r ? 'subnet-chart' : 'subnet-chart empty'}
-          viewBox="0 0 255 25"
-          aria-hidden="true"
-        >
-          <defs>
-            <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse">
-              <circle fill="white" cx="2.5" cy="2.5" r="1.75" />
-            </pattern>
-            <mask id="subnet-dots">
-              <rect width="255" height="25" fill="url(#dots)" />
-            </mask>
-          </defs>
-          <g mask="url(#subnet-dots)">
-            <rect width="255" height="25" fill="currentColor" />
-            {r && r.neighbors > 0 && (
-              <g className="marked" fill="currentColor">
-                <rect width={5 * Math.floor(r.neighbors / 5)} height="25" />
-                <rect x={5 * Math.floor(r.neighbors / 5)} width="5" height={5 * (r.neighbors % 5)} />
-              </g>
+      {privacyCard ?? (
+        <section className="panel subnet">
+          <h2>
+            <Grid3X3 />
+            {t('网段风险', 'Subnet risk')}
+            {report.v === 4 && <span className="scope">/24</span>}
+          </h2>
+          <div className="figure">
+            {r ? (
+              <>
+                {r.neighbors}
+                <small>/ 255</small>
+              </>
+            ) : (
+              blanks
             )}
-          </g>
-        </svg>
-      </section>
+          </div>
+          <p>
+            {r ? t('同网段其他标记地址', 'Other flagged IPs') : t('暂无网段数据', 'No subnet data')}
+          </p>
+          <svg
+            className={r ? 'subnet-chart' : 'subnet-chart empty'}
+            viewBox="0 0 255 25"
+            aria-hidden="true"
+          >
+            <defs>
+              <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse">
+                <circle fill="white" cx="2.5" cy="2.5" r="1.75" />
+              </pattern>
+              <mask id="subnet-dots">
+                <rect width="255" height="25" fill="url(#dots)" />
+              </mask>
+            </defs>
+            <g mask="url(#subnet-dots)">
+              <rect width="255" height="25" fill="currentColor" />
+              {r && r.neighbors > 0 && (
+                <g className="marked" fill="currentColor">
+                  <rect width={5 * Math.floor(r.neighbors / 5)} height="25" />
+                  <rect x={5 * Math.floor(r.neighbors / 5)} width="5" height={5 * (r.neighbors % 5)} />
+                </g>
+              )}
+            </g>
+          </svg>
+        </section>
+      )}
     </div>
   );
 }
@@ -406,6 +413,15 @@ function App() {
   };
   const status = data?.risk;
   const defaultReport = data?.self;
+  const showPrivacy = () => {
+    setExpanded('checks');
+    requestAnimationFrame(() => {
+      const panel = document.getElementById('quick-checks');
+      panel?.focus({ preventScroll: true });
+      panel?.querySelector('.run-all .solid')?.scrollIntoView({ block: 'center' });
+    });
+  };
+  const showPrivacyCard = data?.self && own?.ip === data.ip;
   const refresh = t('重新检测', 'Refresh');
   const go = (next: Page) => {
     setSaveResult(null);
@@ -716,10 +732,23 @@ function App() {
                       <Row label={t('所属机构', 'Organization')} value={net?.org || blanks} />
                     </dl>
                   </section>
-                  <Score report={data} checks={checks} show={() => open('rules')} t={t} />
-                  {data.self && own?.ip === data.ip && (
-                    <ExitOverview report={data} runner={runner} t={t} />
-                  )}
+                  <Score
+                    report={data}
+                    checks={checks}
+                    show={() => open('rules')}
+                    t={t}
+                    privacyCard={
+                      showPrivacyCard ? (
+                        <PrivacyMetric
+                          result={runner.assessment}
+                          active={runner.checking}
+                          t={t}
+                          show={showPrivacy}
+                        />
+                      ) : null
+                    }
+                  />
+                  {showPrivacyCard && <ExitOverview report={data} runner={runner} t={t} />}
                   <div className="panel quick-actions">
                     {quickActions.map(([id, Icon, label]) => (
                       <button
@@ -739,6 +768,7 @@ function App() {
                     <div
                       className={'span quick-panel quick-' + expanded}
                       role="region"
+                      tabIndex={-1}
                       aria-labelledby={'toggle-' + expanded}
                       id={'quick-' + expanded}
                     >
@@ -782,6 +812,13 @@ function App() {
                               : t('跨地区', 'Different regions')
                         }
                       />
+                      {showPrivacyCard && data.v === 4 && (
+                        <Row
+                          icon={Grid3X3}
+                          label={t('网段风险 /24', 'Subnet risk /24')}
+                          value={status ? status.neighbors + ' / 255' : blanks}
+                        />
+                      )}
                       <Row
                         icon={GlobeLock}
                         label={t('VPN 网段', 'VPN range')}
@@ -975,8 +1012,8 @@ function App() {
               </p>
               <p>
                 {t(
-                  '网络检测按需连接各卡片所列服务，这些服务可以看到对应的出口或 DNS 解析地址。STUN 可能看到与网页请求不同的公网地址。浏览器环境只在本机分析。',
-                  'On-demand tests contact the listed services, which may see your exit or DNS resolver addresses. STUN can see a different public address. Browser details are analyzed locally.',
+                  '网络检测只在手动启动后连接所列服务。Cloudflare、Google 和 Twilio 的 STUN 服务可能看到网页出口以外的公网地址。DNS 测试会观测递归解析器。隐私分在浏览器计算，不上传 WebRTC 候选地址。',
+                  'Tests contact listed services on demand. Cloudflare, Google and Twilio STUN can see public IPs other than your web exit. DNS tests observe resolvers. Privacy scoring runs locally. WebRTC candidates are not sent to OpenIP.',
                 )}
               </p>
               <p>

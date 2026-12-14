@@ -57,6 +57,17 @@ try {
     assert.equal(await page.evaluate(() => localStorage.getItem('openip:snapshots:v1')), null);
     assert.equal(await page.locator('.check-exits').count(), 1);
     assert.equal(await page.locator('.exit-grid').count(), 0);
+    assert.equal(await page.locator('.privacy-metric').getAttribute('data-state'), 'idle');
+    await page.locator('.privacy-metric .score-link').click();
+    await page.waitForFunction(() => {
+      const button = document.querySelector('#quick-checks .run-all .solid');
+      if (!button || document.activeElement?.id !== 'quick-checks') return false;
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    });
+    assert.equal(await page.locator('.time-note').count(), 0);
+    assert.deepEqual(unexpected, []);
+    await page.locator('#toggle-checks').click();
     const repository = page.locator('.repository-link');
     const url = 'https://github.com/huarunwin/openip';
     assert.ok(await repository.isVisible());
@@ -92,6 +103,8 @@ try {
       await page.screenshot({ path: process.env.SHOTS + '/' + width + '.png', fullPage: true });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     assert.equal(await page.locator('.exit-overview').count(), 0);
+    assert.equal(await page.locator('.privacy-metric').count(), 0);
+    assert.equal(await page.locator('.subnet').count(), 1);
     assert.match(await page.locator('.geo-sources').innerText(), /sapics/);
     assert.match(await page.locator('.chips').innerText(), /Anycast/);
     assert.ok(

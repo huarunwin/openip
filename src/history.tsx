@@ -126,7 +126,8 @@ export function HistoryPage({
     org: t('所属机构', 'Organization'),
     kind: t('网络类型', 'Network'),
     model: t('评分版本', 'Score version'),
-    score: t('快照分数', 'Snapshot score'),
+    score: t('IP 质量分', 'IP quality'),
+    privacyScore: t('网络隐私分', 'Network privacy'),
     dnsbl: t('实时黑名单', 'Live blocklists'),
     hits: t('名单命中', 'List hits'),
     neighbors: t('同段标记', 'Listed neighbors'),
@@ -153,8 +154,13 @@ export function HistoryPage({
     });
   function display(r: Snapshot, k: Field) {
     const value = r.values[k];
-    const name = timing[k],
-      when = name ? r.stamp[name] : null;
+    const name = timing[k];
+    const when =
+      k === 'privacyScore' && value
+        ? Math.max(r.stamp.exits ?? 0, r.stamp.resolvers ?? 0, r.stamp.webRTC ?? 0) || null
+        : name
+          ? r.stamp[name]
+          : null;
     return (
       <div>
         {value

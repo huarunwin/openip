@@ -26,17 +26,28 @@ import {
 import { getCountriesForTimezone } from 'countries-and-timezones';
 import { countries } from 'countries-list';
 import { queryIP, labelCountry, type T } from './client.ts';
-import { deadline, measurements, sameFamily, type Measurements, type TestName } from './measure.ts';
+import { privacy, candidateRoute } from './privacy.ts';
+import { PrivacySummary } from './privacy-ui.tsx';
+import {
+  deadline,
+  measurements,
+  sameFamily,
+  privacyTests,
+  type SpeedPhase,
+  type Measurements,
+  type TestName,
+} from './measure.ts';
 import type { Report } from '../worker/query.ts';
 
 import { websites } from '../shared/targets.ts';
-const standard: TestName[] = ['exits', 'resolvers', 'webRTC', 'connectivity'];
+const standard: TestName[] = [...privacyTests, 'connectivity'];
 
 export function useDiagnostics(own: Report | null, refresh: (report: Report | null) => void) {
   const [data, setData] = useState<Measurements>({});
   const [busy, setBusy] = useState<TestName[]>([]);
   const [failed, setFailed] = useState<TestName[]>([]);
   const [stamp, setStamp] = useState<Partial<Record<TestName, number>>>({});
+  const [stage, setStage] = useState<{ phase: SpeedPhase; round: number } | null>(null);
   const active = useRef<AbortController | null>(null);
   const baseline = useRef(own?.ip);
   // An in-flight self check must respect a manual query performed on another tab.
@@ -44,9 +55,9 @@ export function useDiagnostics(own: Report | null, refresh: (report: Report | nu
   useEffect(() => {
     onExit.current = refresh;
   }, [refresh]);
-  function reset(ip: string | undefined) {
+  function reset(ip: string | undefined, privacyRun?: Measurements['privacyRun']) {
     baseline.current = ip;
-    setData({});
+    setData({ privacyRun });
     setFailed([]);
     setStamp({});
   }
@@ -68,14 +79,15 @@ export function useDiagnostics(own: Report | null, refresh: (report: Report | nu
     const controller = (active.current = new AbortController());
     const { signal } = controller;
     setBusy(names);
-    // Recheck this page's exit after a network change. Manual targets are never baselines.
-    const latest = await queryIP('', deadline(signal, 9000)).catch(() => null);
-    if (signal.aborted) return;
-    if (latest?.ip !== baseline.current) reset(latest?.ip);
-    onExit.current(latest);
+    setStage(null);
+    // Invalidate the old score even if this check is stopped during the exit lookup.
+    const privacyRun = privacyTests.every((k) => names.includes(k))
+      ? 'combined'
+      : privacyTests.find((k) => names.includes(k));
     setFailed((prev) => prev.filter((k) => !names.includes(k)));
     setData((prev) => {
       const next = { ...prev };
+      if (privacyRun) next.privacyRun = privacyRun;
       for (const k of names) delete next[k];
       return next;
     });
@@ -84,10 +96,20 @@ export function useDiagnostics(own: Report | null, refresh: (report: Report | nu
       for (const k of names) delete next[k];
       return next;
     });
+    // Recheck this page's exit after a network change. Manual targets are never baselines.
+    const latest = await queryIP('', deadline(signal, 9000)).catch(() => null);
+    if (signal.aborted) return;
+    if (latest?.ip !== baseline.current) reset(latest?.ip, privacyRun);
+    onExit.current(latest);
     await Promise.all(
       names.map(async (k) => {
         try {
-          const result = await measurements[k](signal);
+          const result =
+            k === 'speed'
+              ? await measurements.speed(signal, (phase, round) => {
+                  if (!signal.aborted) setStage({ phase, round });
+                })
+              : await measurements[k](signal);
           if (!signal.aborted) {
             setData((prev) => ({ ...prev, [k]: result }));
             setStamp((prev) => ({ ...prev, [k]: Date.now() }));
@@ -106,7 +128,8 @@ export function useDiagnostics(own: Report | null, refresh: (report: Report | nu
     active.current = null;
     setBusy([]);
   }
-  return { data, stamp, busy, failed, run, stop };
+  const checking = privacyTests.some((k) => busy.includes(k));
+  return { data, stamp, busy, failed, run, stop, stage, checking, assessment: privacy(own, data) };
 }
 type Runner = ReturnType<typeof useDiagnostics>;
 
@@ -210,15 +233,29 @@ export function Diagnostics({
   t: T;
   en: boolean;
 }) {
-  const { data, busy, failed, stamp, stop, run } = runner;
+  const { data, busy, failed, stamp, stop, run, stage, assessment, checking } = runner;
+  const phase =
+    stage &&
+    {
+      latency: t('延迟采样', 'Latency'),
+      download: t('下载', 'Download'),
+      upload: t('上传', 'Upload'),
+      loss: t('核验数据报回声', 'Checking datagram echo'),
+    }[stage.phase];
+  const progress =
+    stage &&
+    (stage.phase === 'latency' && stage.round === 0
+      ? t('预热', 'Warming up')
+      : phase +
+        (stage.phase === 'loss'
+          ? ''
+          : ' · ' + stage.round + (stage.phase === 'latency' ? '/7' : '/4')));
   const { exits, webRTC, connectivity, resolvers, speed } = data;
   const sources = [
     ...new Set([own?.ip, ...(exits ?? []).map((e) => e.ip)].filter((ip): ip is string => !!ip)),
   ];
   const publicCount = exits?.filter((r) => r.ip).length ?? 0;
-  const otherRegions = own?.location?.country
-    ? resolvers?.resolvers.filter((r) => r.country && r.country !== own.location?.country).length
-    : undefined;
+  const otherRegions = resolvers?.resolvers.filter((r) => assessment.different(r.country)).length;
   const hasDifference = sources.some((ip) => sources.some((s) => sameFamily(ip, [s]) === false));
   const summary = {
     exits: exits && publicCount + ' / ' + exits.length + t(' 个响应', ' replied'),
@@ -268,7 +305,7 @@ export function Diagnostics({
         ) : running ? (
           <p className="notice" role="status">
             <Activity />
-            {t('正在等待检测结果…', 'Waiting for results…')}
+            {id === 'speed' && progress ? progress : t('正在等待检测结果…', 'Waiting for results…')}
           </p>
         ) : (
           body
@@ -289,7 +326,9 @@ export function Diagnostics({
             <strong>{title}</strong>
             <span>
               {running
-                ? t('检测中', 'Running')
+                ? id === 'speed' && progress
+                  ? progress
+                  : t('检测中', 'Running')
                 : failed.includes(id)
                   ? t('未完成', 'Failed')
                   : summary[id] || t('待检测', 'Not tested')}
@@ -318,6 +357,19 @@ export function Diagnostics({
   }
   const ms = (v: number | null) => (v === null ? '—' : v + ' ms');
   const mbps = (v: number | null) => (v === null ? '—' : v + ' Mbps');
+  function rounds(r: NonNullable<Measurements['speed']>['up']) {
+    return (
+      <small>
+        {r.samples}/4 · {r.bytes / 1_000_000} MB
+        {r.samples > 1 && (
+          <span>
+            {r.min}–{r.max} Mbps
+          </span>
+        )}
+        {r.samples === 1 && <span>{t('仅一次有效', 'One valid sample')}</span>}
+      </small>
+    );
+  }
   return (
     <div className={inline ? 'panel inline-checks diagnostics' : 'dashboard diagnostics'}>
       <section className={inline ? 'run-all' : 'panel run-all'}>
@@ -338,8 +390,8 @@ export function Diagnostics({
           <p className="note">
             {inline
               ? t(
-                  '仅检测本机。启动后会连接 ipify、icanhazip、dnsleak.dev、Cloudflare 和 Google STUN 及下列网站。测速需单独启动。',
-                  'Checks this device via ipify, icanhazip, dnsleak.dev, Cloudflare and Google STUN and the listed sites. Run speed separately.',
+                  '一键检测本机隐私和连通性。会连接 ipify、icanhazip、dnsleak.dev、Cloudflare、Google、Twilio STUN 及下列网站。测速单独启动。',
+                  'Checks privacy and connectivity using ipify, icanhazip, dnsleak.dev, Cloudflare, Google and Twilio STUN and the listed sites. Speed runs separately.',
                 )
               : t(
                   '检测当前浏览器的出口、DNS、WebRTC 和网站连通性，会连接下列服务。网速测试单独启动。',
@@ -352,6 +404,7 @@ export function Diagnostics({
           {busy.length ? t('停止检测', 'Stop') : t('一键检测', 'Run checks')}
         </button>
       </section>
+      <PrivacySummary result={assessment} active={checking} t={t} />
       {card(
         'exits',
         Globe,
@@ -405,7 +458,8 @@ export function Diagnostics({
           <>
             <p className="notice">
               <Database />
-              {resolvers.lookups}/12 {t('次查询被观测到', 'names observed')} · {resolvers.resolvers.length}
+              {resolvers.lookups}/12 {t('次查询被观测到', 'names observed')} ·{' '}
+              {resolvers.resolvers.length}
               {resolvers.truncated ? '+' : ''} {t('个解析地址', 'resolver IPs')}
             </p>
             {!!otherRegions && (
@@ -428,7 +482,7 @@ export function Diagnostics({
                     key={r.ip}
                     label={r.ip}
                     hint={[r.org, r.asn ? 'AS' + r.asn : ''].filter(Boolean).join(' · ')}
-                    good={r.country && own?.location ? r.country === own.location.country : null}
+                    good={assessment.different(r.country) ? false : null}
                   >
                     {labelCountry(r.country, en)}
                   </CheckRow>
@@ -443,27 +497,40 @@ export function Diagnostics({
         ShieldCheck,
         t('WebRTC 泄露检测', 'WebRTC leak test'),
         t(
-          '连接 Cloudflare 和 Google STUN，对照同协议出口。仅收集 ICE 地址，不申请摄像头或麦克风。',
-          'Uses Cloudflare and Google STUN. Compares same-family ICE addresses without camera or microphone access.',
+          '分别连接 Cloudflare、Google 和 Twilio STUN，对照同轮同协议网页出口。无需摄像头或麦克风。',
+          'Uses Cloudflare, Google and Twilio STUN separately. Compares same-family exits without camera or microphone access.',
         ),
         !webRTC ? (
           <div className="results">
-            <CheckRow label={t('公网候选地址', 'Public candidates')}>{t('待检测', 'Not tested')}</CheckRow>
+            <CheckRow label={t('公网候选地址', 'Public candidates')}>
+              {t('待检测', 'Not tested')}
+            </CheckRow>
             <CheckRow label={t('局域网候选数', 'Local candidates')}>—</CheckRow>
             <CheckRow label="mDNS">—</CheckRow>
           </div>
         ) : (
           <div className="results">
             {webRTC.ips.map((ip) => {
-              const reference = own ? [own.ip] : sources;
-              const same = sameFamily(ip, reference) ?? sameFamily(ip, sources);
+              const route = candidateRoute(ip, own?.ip, assessment.together ? exits : undefined);
+              const label = {
+                page: t('与本站出口一致', 'Matches this page'),
+                probe: t('匹配其他已知出口', 'Matches another known exit'),
+                extra: t('额外公网地址', 'Additional public address'),
+                unverified: t('与本站不同，需对照出口', 'Differs from this page, run all checks'),
+                unknown: t('缺少同协议参考', 'No same-family baseline'),
+              }[route];
+              const sources = webRTC.sources
+                .filter((s) => s.ips.includes(ip))
+                .map((s) => s.name)
+                .join(' · ');
               return (
-                <CheckRow key={ip} label={ip} good={same}>
-                  {same === null
-                    ? t('缺少同协议参考', 'No baseline')
-                    : same
-                      ? t('与出口一致', 'Same exit')
-                      : t('与出口不同', 'Different exit')}
+                <CheckRow
+                  key={ip}
+                  label={ip}
+                  hint={sources || t('本机候选', 'Host candidate')}
+                  good={route === 'extra' ? false : route === 'page' || route === 'probe' ? true : null}
+                >
+                  {label}
                 </CheckRow>
               );
             })}
@@ -471,12 +538,29 @@ export function Diagnostics({
               <p className="notice">
                 <CircleHelp />
                 {t(
-                  '未获取公网候选地址，无法判断是否泄露。',
-                  'No public candidates. The result is inconclusive.',
+                  '未取得公网候选地址，无法核对公网出口。',
+                  'No public candidates were available to compare with web exits.',
                 )}
               </p>
             )}
-            <CheckRow label={t('局域网候选数', 'Local candidates')}>{webRTC.privateCount}</CheckRow>
+            <CheckRow
+              label={t('STUN 返回公网地址', 'STUN responses')}
+              hint={
+                webRTC.sources
+                  .filter((s) => !s.ips.length)
+                  .map((s) => s.name)
+                  .join(' · ') +
+                (webRTC.sources.every((s) => s.ips.length) ? '' : t(' 未测得', ' unavailable'))
+              }
+            >
+              {webRTC.sources.filter((s) => s.ips.length).length} / {webRTC.sources.length}
+            </CheckRow>
+            <CheckRow
+              label={t('局域网候选数', 'Local candidates')}
+              good={webRTC.privateCount ? false : null}
+            >
+              {webRTC.privateCount}
+            </CheckRow>
             <CheckRow label="mDNS">
               {webRTC.masked ? t('发现掩码地址', 'Masked address seen') : t('未观测到', 'Not observed')}
             </CheckRow>
@@ -507,8 +591,8 @@ export function Diagnostics({
         Gauge,
         t('网络测速', 'Speed test'),
         t(
-          '访问 Cloudflare 传输最多 7 MB，测量小文件吞吐。另向 echo.webtransport.day 发送 20 个 QUIC 数据报，估算往返丢包。',
-          'Transfers up to 7 MB with Cloudflare. Estimates round-trip loss with 20 QUIC datagrams to echo.webtransport.day.',
+          'Cloudflare 小文件测速，最多 7 MB。上下行各取最多 4 轮的中位数。向 echo.webtransport.day 验证回声后，以 20 个 QUIC 数据报估算往返丢包。',
+          'Cloudflare small transfers, up to 7 MB. Median of up to 4 rounds per direction. Tests 20 QUIC datagrams after confirming echo.webtransport.day responds.',
         ),
         <>
           <div className="speed-grid">
@@ -518,6 +602,7 @@ export function Diagnostics({
                 {t('下载', 'Download')}
               </span>
               <strong>{speed ? mbps(speed.download) : '—'}</strong>
+              {speed && rounds(speed.down)}
             </div>
             <div>
               <span>
@@ -525,6 +610,7 @@ export function Diagnostics({
                 {t('上传', 'Upload')}
               </span>
               <strong>{speed ? mbps(speed.upload) : '—'}</strong>
+              {speed && rounds(speed.up)}
             </div>
           </div>
           <div className="results">
@@ -543,7 +629,7 @@ export function Diagnostics({
               label={
                 <>
                   <Waves />
-                  {t('抖动', 'Jitter')}
+                  {t('抖动中位数', 'Median jitter')}
                 </>
               }
             >
@@ -552,7 +638,9 @@ export function Diagnostics({
             <CheckRow
               label={t('数据报往返丢包', 'Datagram loss')}
               hint={
-                speed?.loss ? speed.loss.received + ' / ' + speed.loss.sent + t(' 个返回', ' replies') : ''
+                speed?.loss
+                  ? speed.loss.received + ' / ' + speed.loss.sent + t(' 个返回', ' replies')
+                  : ''
               }
             >
               {speed?.loss ? speed.loss.percent + '%' : speed ? t('未测得', 'Unavailable') : '—'}
@@ -568,10 +656,15 @@ export function Diagnostics({
           )}
           {speed && !speed.loss && (
             <p className="note">
-              {t(
-                '未确认 WebTransport 回声，丢包率未知。',
-                'No confirmed WebTransport echo. Loss is unknown.',
-              )}
+              {speed.transport
+                ? t(
+                    '未取得有效的 WebTransport 回声样本，丢包率未知。',
+                    'No valid WebTransport echo sample. Loss is unknown.',
+                  )
+                : t(
+                    '浏览器不支持 WebTransport，丢包率未知。',
+                    'WebTransport unsupported. Loss is unknown.',
+                  )}
             </p>
           )}
         </>,

@@ -1077,3 +1077,131 @@ nav button[aria-current]:not([data-page='dashboard']) svg {
     font-size: 11px;
   }
 }
+
+.privacy-metric .inspect {
+  width: 28px;
+  height: 28px;
+  margin-block: -3px;
+  margin-right: -7px;
+  flex-shrink: 0;
+}
+.privacy-metric .inspect svg {
+  width: 17px;
+  height: 17px;
+}
+.privacy-meter {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  width: 100%;
+  margin-top: auto;
+}
+.privacy-meter i {
+  flex: 1;
+  min-width: 0;
+  height: 15px;
+  border-radius: 8px;
+  background: var(--inset);
+}
+.privacy-meter .filled {
+  background: var(--primary);
+}
+.privacy-metric[data-state='exposed'] .filled {
+  background: var(--danger);
+}
+.privacy-metric[data-state='exposed'] :is(.score-link, .figure),
+.privacy-report[data-state='exposed'] .strip-title b {
+  color: var(--danger);
+}
+.privacy-report {
+  min-width: 0;
+  padding: 19px var(--pad);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.privacy-report .strip-title strong {
+  font-size: 18px;
+  color: var(--text);
+}
+.privacy-report .strip-title b {
+  font-size: 14px;
+  color: var(--accent-text);
+}
+.privacy-flags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 11px;
+}
+.evidence-flag {
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 4px 10px;
+  border-radius: 14px;
+  background: var(--block);
+}
+.evidence-flag.caution {
+  background: var(--warn-fill);
+}
+.privacy-report .note {
+  margin-top: 7px;
+}
+.privacy-rules {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.privacy-rules summary {
+  color: var(--accent-text);
+  cursor: pointer;
+  font-weight: 550;
+}
+.inline-checks .privacy-report {
+  padding: 14px 0;
+  margin-bottom: 14px;
+  border-radius: 0;
+  border-top: 1px solid var(--hairline);
+  box-shadow: none;
+  background: transparent;
+}
+.speed-grid small,
+.speed-grid small span {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.speed-grid small span {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+}
+@media (max-width: 700px) {
+  .privacy-meter {
+    height: 20px;
+    gap: 2px;
+  }
+  .privacy-meter i {
+    height: 11px;
+  }
+  .privacy-report {
+    padding: 15px;
+  }
+  .privacy-report .strip-title h2 {
+    gap: 6px;
+  }
+  .privacy-metric .inspect {
+    width: 20px;
+  }
+  .privacy-report .strip-title strong {
+    font-size: 16px;
+  }
+}
+@media (max-width: 370px) {
+  .privacy-metric h2 {
+    gap: 3px;
+  }
+  .privacy-metric .inspect {
+    width: 17px;
+  }
+}

@@ -49,7 +49,9 @@ export async function checkExperience(browser, endpoint) {
       }
       setLocalDescription() {
         for (const address of ['8.8.4.4', '192.168.0.1', 'device.local'])
-          this.onicecandidate({ candidate: { address, type: 'host' } });
+          this.onicecandidate({
+            candidate: { address, type: address === '8.8.4.4' ? 'srflx' : 'host' },
+          });
         this.onicecandidate({ candidate: null });
       }
       close() {}
@@ -142,6 +144,11 @@ export async function checkExperience(browser, endpoint) {
   await page.goto(endpoint);
   await hero(exit);
   assert.deepEqual(calls, []);
+  assert.equal(await page.locator('.privacy-metric').getAttribute('data-state'), 'idle');
+  await click('.privacy-metric .score-link');
+  await page.locator('.run-all').waitFor();
+  assert.deepEqual(calls, []);
+  await click('#toggle-checks');
   await click('.check-exits');
   await page.locator('.exit-grid').waitFor();
   assert.equal(await page.locator('.exit-grid > div').count(), 5);
@@ -164,7 +171,10 @@ export async function checkExperience(browser, endpoint) {
     await onDashboard(exit);
   }
   assert.match(await page.locator('.exits .notice').innerText(), /4 \/ 4/);
-  assert.match(await page.locator('.webRTC').innerText(), /与出口不同/);
+  assert.match(await page.locator('.webRTC').innerText(), /匹配其他已知出口/);
+  assert.doesNotMatch(await page.locator('.webRTC').innerText(), /额外公网地址/);
+  assert.match(await page.locator('.privacy-report').innerText(), /局域网地址可见/);
+  assert.match(await page.locator('.privacy-metric .figure').innerText(), /^50/);
   assert.doesNotMatch(await page.locator('.webRTC').innerText(), /192\.168/);
   assert.equal(calls.filter((h) => h.endsWith('.t.dnsleak.dev')).length, 12);
   assert.match(await page.locator('.resolvers .notice').innerText(), /12\/12/);
@@ -186,10 +196,12 @@ export async function checkExperience(browser, endpoint) {
   await nav('history');
   await page.locator('.saved').waitFor();
   assert.ok((await saved())[0].values.dns.includes('8.8.8.8'));
+  assert.equal((await saved())[0].values.privacyScore, '50');
   await nav('dashboard');
   await page.locator('input').fill('8.8.8.8');
   await page.locator('input').press('Enter');
   await hero('8.8.8.8');
+  assert.equal(await page.locator('.privacy-metric').count(), 0);
   const search = page.locator('[role=search] input');
   await search.fill('1.0.0.1');
   const countBefore = calls.length;
@@ -235,15 +247,38 @@ export async function checkExperience(browser, endpoint) {
   await nav('history');
   await page.locator('.pair').waitFor();
   assert.ok(!(await saved())[0].values.dns);
+  assert.equal((await saved())[0].values.privacyScore, undefined);
   assert.equal((await saved())[0].values.score, '65');
   assert.match((await saved())[0].values.dnsbl, /SpamCop · listed/);
   await fits();
   await nav('diagnostics');
   assert.ok((await page.locator('.egress').innerText()).includes(exit));
+  assert.match(await page.locator('.privacy-report').innerText(), /50 \/ 100/);
+  // Cancel during the initial exit check. An old combined score must not reappear.
+  let resume;
+  const blocked = new Promise((resolve) => {
+    resume = resolve;
+  });
+  await page.route(
+    trace,
+    async (route) => {
+      await blocked;
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  const retest = page.waitForRequest(trace);
+  await click('.webRTC .light-button');
+  await retest;
+  await click('.run-all .solid');
+  resume();
+  assert.equal(await page.locator('.privacy-report .strip-title strong').count(), 0);
+  assert.equal(await page.locator('.webRTC .time-note').count(), 0);
   exit = '9.9.9.9';
   await click('.exits .light-button');
   await page.locator('.exits[aria-busy=false] .time-note').waitFor();
   assert.equal(await page.locator('.time-note').count(), 1);
+  assert.equal(await page.locator('.privacy-report').getAttribute('data-state'), 'unknown');
   assert.ok((await page.locator('.egress').innerText()).includes(exit));
   await click('.resolvers .light-button');
   await page.getByRole('button', { name: '停止检测' }).click();

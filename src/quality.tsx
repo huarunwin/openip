@@ -131,8 +131,8 @@ export function Breakdown({
       </header>
       <p>
         {t(
-          '从 100 分起算。分数是网络使用环境的参考，不能证明 IP 安全或某个平台可用。',
-          'Starts at 100. This is a network heuristic, not a safety or availability guarantee.',
+          '从 100 分起算。IP 质量分不包含 DNS 或 WebRTC 泄露检测，网络隐私分需另行检测。',
+          'Starts at 100. IP quality excludes DNS and WebRTC leak checks. Run diagnostics for the privacy score.',
         )}
       </p>
       {!r && (

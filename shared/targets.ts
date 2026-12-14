@@ -13,6 +13,11 @@ export const websites = [
   ['ChatGPT', 'https://chatgpt.com/robots.txt'],
   ['Claude', 'https://claude.ai/favicon.ico'],
 ] as const;
+export const stunSources = [
+  ['Cloudflare', 'stun:stun.cloudflare.com:3478'],
+  ['Google', 'stun:stun.l.google.com:19302'],
+  ['Twilio', 'stun:global.stun.twilio.com:3478'],
+] as const;
 export const speedOrigin = 'https://speed.cloudflare.com';
 export const echoURL = 'https://echo.webtransport.day/echo';
 export const dnsZone = 't.dnsleak.dev';

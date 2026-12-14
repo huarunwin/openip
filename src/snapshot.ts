@@ -1,6 +1,7 @@
 import { parseAddress, type Report } from '../worker/query.ts';
 import type { Measurements, TestName } from './measure.ts';
 import type { LiveCheck } from './blocklists.ts';
+import { privacy } from './privacy.ts';
 import { withLiveEvidence } from '../shared/quality.ts';
 import { object } from './client.ts';
 
@@ -16,6 +17,7 @@ export const fields = [
   'kind',
   'model',
   'score',
+  'privacyScore',
   'dnsbl',
   'hits',
   'neighbors',
@@ -68,6 +70,8 @@ export function snapshot(
       new Date(live.at).toISOString();
   }
   if (self) {
+    const assessment = privacy(report, data);
+    if (assessment.score !== null) values.privacyScore = String(assessment.score);
     const { exits, resolvers, webRTC, connectivity, speed } = data;
     if (exits)
       values.exits = exits.map((r) => r.source + ' v' + r.v + ' · ' + (r.ip || '—')).join('\n');
