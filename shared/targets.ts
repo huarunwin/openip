@@ -31,8 +31,6 @@ export const connectSources = [
   'https://*.' + dnsZone,
   speedOrigin,
   echoURL,
-  'https://api.ipapi.is',
-  'https://ipwho.is',
   'https://rdap.arin.net',
   'https://rdap.apnic.net',
   'https://rdap.afrinic.net',

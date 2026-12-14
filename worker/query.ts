@@ -1,10 +1,19 @@
 import ipaddr from 'ipaddr.js';
+import maxAgeDays from '../shared/max-age-days.json' with { type: 'json' };
 
 import { classify, quality, compareCountries } from '../shared/quality.ts';
 
 const required = ['geo', 'asn', 'reg', 'risk'] as const;
 export const types = [...required, 'country'] as const;
 export type Family = (typeof types)[number];
+// Publication dates refer to midnight UTC. Accept a one-day clock skew upstream.
+export function expired(family: Family, date: string, now = Date.now()) {
+  const start = Date.parse(date);
+  if (!Number.isFinite(start) || new Date(start).toISOString().slice(0, 10) !== date) return true;
+  const age = now - start;
+  return age < -86_400_000 || age >= maxAgeDays[family] * 86_400_000;
+}
+
 type Bounds = [string, string | null];
 type Row = [...Bounds, ...unknown[]];
 type Geo = [...Bounds, string, string, string, number, number];
@@ -85,17 +94,20 @@ export async function lookup(
   const { ip, key, v, last } = address;
   const { results } = await db.prepare(lookupSql).bind(String(v), key).all<Dataset>();
   if (required.some((k) => !results.some((r) => r.family === k))) throw new Error('Missing datasets');
-  type Version = { date: string; records: number; version: string };
+  const now = Date.now();
+  type Version = { date: string; records: number; version: string; expired: boolean };
   const versions = {} as Record<(typeof required)[number], Version> & { country?: Version };
   const matches: Partial<Record<Family, Row | null>> = {};
   await Promise.all(
     results.map(async (item) => {
+      const outdated = expired(item.family, item.published, now);
       versions[item.family] = {
+        expired: outdated,
         date: item.published,
         records: item.records,
         version: item.version.slice(0, 10),
       };
-      matches[item.family] = item.payload ? locate(await decode(item.payload), key) : null;
+      matches[item.family] = !outdated && item.payload ? locate(await decode(item.payload), key) : null;
     }),
   );
   const geo = matches.geo as Geo | null,
@@ -104,10 +116,8 @@ export async function lookup(
     list = (matches.risk as Risk | null)?.[2] || {};
   const hits = list[String(last)] ?? 0;
   const neighbors = Object.keys(list).length - (hits > 0 ? 1 : 0);
-  const stale = Date.now() - Date.parse(versions.risk.date) > 4 * 86400_000;
-  const countryFresh =
-    versions.country && Date.now() - Date.parse(versions.country.date) <= 7 * 86400_000;
-  const country = countryFresh ? (matches.country?.[2] as string | undefined) : undefined;
+  const stale = required.some((name) => versions[name].expired);
+  const country = matches.country?.[2] as string | undefined;
   const geography = compareCountries(geo?.[2], country, reg?.[2]);
   const category = classify(ip, net?.[4], !!net?.[6], v === 4 && !!net?.[7], !!net?.[8]);
   const risk =

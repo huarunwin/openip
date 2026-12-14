@@ -4,7 +4,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { locate, parseAddress, visitor, lookup, reputation } from '../worker/query.ts';
+import { expired, locate, parseAddress, visitor, lookup, reputation } from '../worker/query.ts';
 import { sync } from '../worker/sync.ts';
 import { handle, limitTag } from '../worker/index.ts';
 
@@ -48,6 +48,17 @@ test('public address normalization, invalid and non-public inputs', () => {
     visitor(new Headers({ 'cf-connecting-ip': '1.1.1.1', 'x-forwarded-for': '8.8.8.8' })).ip,
     '1.1.1.1',
   );
+});
+
+test('snapshot lifetimes are measured from UTC midnight and reject invalid or future dates', () => {
+  const start = Date.UTC(2026, 11, 1);
+  for (const [name, days] of Object.entries({ geo: 45, asn: 10, reg: 8, risk: 4, country: 7 })) {
+    assert.equal(expired(name, '2026-12-01', start + days * 86400000 - 1), false);
+    assert.equal(expired(name, '2026-12-01', start + days * 86400000), true);
+    assert.equal(expired(name, '2026-12-03', start), true);
+    assert.equal(expired(name, '2026-11-31', start), true);
+    assert.equal(expired(name, 'invalid', start), true);
+  }
 });
 
 test('endpoints, omitted ends and gaps', () => {
@@ -172,6 +183,7 @@ test('real D1 emulator: consistent reads during update, failed checks and late w
   const call = (mode, opts = {}) => sync(db, { ...action, mode, ...opts });
   assert.equal((await sync(db, { mode: 'status' })).datasets.length, 4);
   assert.ok((await call('begin', { version: 'x'.repeat(64) })).error);
+  assert.ok((await call('begin', { published: '2020-01-01' })).error);
   assert.equal((await read()).unavailable, null);
   assert.ok((await call('begin')).previous);
   assert.ok((await call('finish')).error);
@@ -212,8 +224,25 @@ test('real D1 emulator: consistent reads during update, failed checks and late w
   assert.equal(geoCheck.risk.locationPenalty, 0);
   await db.prepare("UPDATE datasets SET published='2020-01-01' WHERE family='country'").run();
   assert.equal((await read()).geography.secondary, null);
-  await db.prepare("UPDATE datasets SET published='2020-01-01' WHERE family='risk'").run();
-  assert.equal((await read()).risk, null);
+  const partial = await read();
+  assert.equal(partial.versions.country.expired, true);
+  assert.equal(partial.geography.disagreement, null);
+  assert.equal(partial.risk.score, 85);
+  for (const [name, field] of Object.entries({
+    risk: 'risk',
+    reg: 'registry',
+    geo: 'location',
+    asn: 'network',
+  })) {
+    await db.prepare("UPDATE datasets SET published='2020-01-01' WHERE family=?").bind(name).run();
+    const report = await read();
+    assert.equal(report.versions[name].expired, true);
+    assert.equal(report[field], null);
+    assert.equal(report.risk, null);
+    assert.equal(report.unavailable, 'stale');
+    await db.prepare('UPDATE datasets SET published=? WHERE family=?').bind(date, name).run();
+    assert.equal((await read()).risk.score, 85);
+  }
 });
 
 test('rate keys rotate hourly, have separate secrets and never expose the raw address', async () => {

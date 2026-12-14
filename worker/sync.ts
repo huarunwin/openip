@@ -1,4 +1,4 @@
-import { types, decode, type Family } from './query.ts';
+import { types, decode, expired, type Family } from './query.ts';
 
 const enc = new TextEncoder();
 async function sha(text: string) {
@@ -54,15 +54,13 @@ export async function sync(db: D1Database, action: Action | { mode: 'status' }) 
     !integer(blocks) ||
     typeof published !== 'string' ||
     !/^20\d\d-\d\d-\d\d$/.test(published) ||
-    !Number.isFinite(Date.parse(published)) ||
-    new Date(published).toISOString().slice(0, 10) !== published ||
-    Date.parse(published) > Date.now() + 86400000 ||
+    expired(family, published) ||
     blocks > 12500
   )
     return bad;
   // A four-source installation can stage its first country snapshot without taking lookups offline.
   if (family === 'country') {
-    if (records < 400000 || Date.now() - Date.parse(published) > 7 * 86400_000) return bad;
+    if (records < 400000) return bad;
     if (mode === 'begin')
       await db
         .prepare(

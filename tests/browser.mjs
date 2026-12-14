@@ -13,9 +13,11 @@ try {
       permissions: ['clipboard-read', 'clipboard-write'],
     });
     const unexpected = [];
-    let traceRequests = 0;
+    let traceRequests = 0,
+      requests = 0;
     page.on('pageerror', (e) => unexpected.push(String(e)));
     page.on('request', (r) => {
+      requests++;
       if (local && r.url() === trace && r.method() === 'GET') {
         traceRequests++;
         return;
@@ -82,7 +84,11 @@ try {
     assert.match(await page.locator('.privacy-summary').innerText(), /不收集任何用户行为数据/);
     await page.locator('.privacy-summary').click();
     assert.match(await page.locator('dialog[open]').innerText(), /Cloudflare/);
-    assert.match(await page.locator('dialog[open]').innerText(), /ipwho\.is/);
+    const privacyText = await page.locator('dialog[open]').innerText();
+    assert.match(privacyText, /多库对照只使用本站快照/);
+    assert.match(privacyText, /dnsleak\.dev[^。]+10 分钟/);
+    assert.doesNotMatch(privacyText, /ipwho\.is|ipapi\.is/i);
+    assert.doesNotMatch(html.headers()['content-security-policy'], /ipwho\.is|ipapi\.is/i);
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.cookie), '');
     assert.equal(first.headers()['set-cookie'], undefined);
@@ -110,6 +116,15 @@ try {
     assert.ok(
       (await page.locator('.reputation .figure').innerText()).startsWith(String(eight.risk.score)),
     );
+    const beforeCompare = requests;
+    await page.locator('#toggle-compare').click();
+    await page.locator('.comparison').waitFor();
+    assert.equal(await page.locator('.comparison time').count(), 4);
+    assert.equal(await page.locator('.comparison button').count(), 0);
+    assert.match(await page.locator('.comparison').innerText(), /两库一致/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await page.locator('#toggle-compare').click();
+    assert.equal(requests, beforeCompare);
     await page.locator('.address button').click();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '8.8.8.8');
     await page.locator('.help').click();

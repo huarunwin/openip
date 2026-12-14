@@ -11,6 +11,8 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs && python3 -m unittest discover -s tests",
     "dev": "node scripts/local.mjs && wrangler dev --config .wrangler.local.json --local --ip 127.0.0.1",
     "test:browser": "node tests/browser.mjs",
+    "test:compat": "node tests/compatibility.mjs",
+    "test:concurrency": "node tests/concurrency.mjs",
     "test:assets": "node scripts/verify-assets.mjs",
     "test:live": "node tests/production.mjs"
   },

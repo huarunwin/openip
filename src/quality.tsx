@@ -157,7 +157,7 @@ export function Breakdown({
         <p>
           {report.v === 6
             ? t('IPsum 仅覆盖 IPv4，IPv6 暂不评分。', 'IPsum only covers IPv4. IPv6 is unscored.')
-            : t('名单过期或证据不足，暂停评分。', 'Scoring paused for stale or missing data.')}
+            : t('评分数据过期或证据不足，暂停评分。', 'Scoring paused for stale or missing data.')}
         </p>
       )}
       <div className="bill">

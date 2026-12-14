@@ -45,3 +45,9 @@ jobs:
         env:
           OPENIP_SYNC_KEY: ${{ secrets.OPENIP_SYNC_KEY || secrets.IPX_SYNC_KEY }}
         run: python3 scripts/update.py publish
+      - name: Verify live data even after a partial refresh
+        if: ${{ !cancelled() }}
+        run: python3 scripts/health.py
+      - name: Report refresh or verification failure
+        if: ${{ failure() }}
+        run: echo '::error title=OpenIP data update failed::Review failed sources and the live check. Retry after resolving the failure.'

@@ -19,7 +19,9 @@ async function post(data, status, headers = lookupHeaders) {
   assert.equal(r.headers.get('set-cookie'), null);
   return r.json();
 }
-const html = await (await check('/ip', 200)).text();
+const home = await check('/ip', 200);
+assert.doesNotMatch(home.headers.get('content-security-policy'), /ipwho\.is|ipapi\.is/i);
+const html = await home.text();
 assert.match(html, /<title>OpenIP/);
 assert.match(html, /\/ip\/assets\/openip\.svg/);
 assert.doesNotMatch(html, /private repository|IPX ·|beacon\.min\.js|googletagmanager|posthog/i);
@@ -75,6 +77,7 @@ for (const [ip, asn] of [
     assert.equal(r.risk.networkPenalty, 15);
     assert.equal(r.risk.score, Math.max(0, r.risk.listScore - 15));
   }
+  assert.ok(Object.values(r.versions).every((v) => v.expired === false));
   assert.equal(r.risk === null, ip.includes(':'));
   assert.deepEqual(Object.keys(r.versions).sort(), ['asn', 'country', 'geo', 'reg', 'risk']);
 }

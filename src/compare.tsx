@@ -1,21 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { Database, Layers, RefreshCw, ShieldCheck } from 'lucide-react';
-import { getCountryCode } from 'countries-list';
-import { parseAddress, type Report } from '../worker/query.ts';
-import { cleanRequest, object, field as text, labelCountry, type T } from './client.ts';
+import { Layers, ShieldCheck } from 'lucide-react';
+import type { Report } from '../worker/query.ts';
+import { labelCountry, type T } from './client.ts';
 import { LivePanel, type useLiveChecks } from './quality.tsx';
 import { CheckRow } from './diagnostics.tsx';
-
-type RecordView = {
-  source: string;
-  country?: string;
-  region?: string;
-  city?: string;
-  asn?: number | null;
-  organization?: string;
-  zone?: string;
-  failed?: boolean;
-};
 
 const roles: Record<string, [string, string]> = {
   access_provider: ['接入运营商', 'Access provider'],
@@ -25,42 +12,16 @@ const roles: Record<string, [string, string]> = {
   stub: ['末端网络', 'Stub network'],
   tier1_transit: ['一级骨干网络', 'Tier 1 transit'],
 };
-const providers = ['ipwho.is', 'ipapi.is'] as const;
-
-async function read(
-  source: (typeof providers)[number],
-  ip: string,
-  signal: AbortSignal,
-): Promise<RecordView> {
-  const url =
-    (source === 'ipwho.is' ? 'https://ipwho.is/' : 'https://api.ipapi.is/?q=') + encodeURIComponent(ip);
-  try {
-    const response = await fetch(url, {
-      ...cleanRequest,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(7500)]),
-    });
-    if (!response.ok) throw new Error();
-    const r = object(await response.json());
-    const loc = object(r.location),
-      conn = object(r.connection);
-    if (parseAddress(text(r.ip))?.ip !== ip || r.success === false || r.error) throw new Error();
-    const country =
-      text(r.country_code || loc.country_code).toUpperCase() || getCountryCode(text(r.country)) || '';
-    const asn = Number(conn.asn ?? object(r.asn).asn ?? text(r.asn).match(/^AS(\d+)\b/)?.[1]);
-    const city = text(r.city || loc.city);
-    if (!country && !asn && !city) throw new Error();
-    return {
-      source,
-      country,
-      city,
-      region: text(r.region || loc.state),
-      zone: text(object(r.timezone).id || r.timezone || loc.timezone),
-      asn: Number.isSafeInteger(asn) ? asn : null,
-      organization: text(conn.org || object(r.company).name || r.company),
-    };
-  } catch {
-    return { source, failed: true };
-  }
+export function CountryMatch({ disagreement, t }: { disagreement: boolean | null; t: T }) {
+  return (
+    <b className={'chip ' + (disagreement ? 'warn' : disagreement === false ? 'good' : '')}>
+      {disagreement === null
+        ? t('来源不足', 'Insufficient data')
+        : disagreement
+          ? t('地区有分歧', 'Different regions')
+          : t('两库一致', 'Countries match')}
+    </b>
+  );
 }
 
 export function Compare({
@@ -74,50 +35,22 @@ export function Compare({
   en: boolean;
   checks: ReturnType<typeof useLiveChecks>;
 }) {
-  const [items, setItems] = useState<RecordView[]>([]);
-  const [running, setRunning] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  const { ip, network: n, location: g, registry, risk, v } = report;
-  useEffect(() => () => request.current?.abort(), []);
-  async function start() {
-    const controller = (request.current = new AbortController());
-    setRunning(true);
-    setItems([]);
-    await Promise.all(
-      providers.map(async (source) => {
-        const result = await read(source, ip, controller.signal);
-        if (!controller.signal.aborted) setItems((prev) => [...prev, result]);
-      }),
-    );
-    if (!controller.signal.aborted) setRunning(false);
-  }
-  const rows: RecordView[] = [
-    {
-      source: 'DB-IP · OpenASN',
-      country: g?.country,
-      region: g?.region,
-      city: g?.city,
-      asn: n?.asn,
-      organization: n?.org,
-    },
-    {
-      source: 'sapics · user-country',
-      country: report.geography.secondary ?? undefined,
-      failed: !report.geography.secondary,
-    },
-    ...items,
-  ];
-  const consistency = (field: 'country' | 'asn' | 'city') => {
-    const values = rows
-      .map((r) =>
-        String(r[field] || '')
-          .trim()
-          .toLowerCase(),
+  const { ip, network: n, location, geography: g, registry, risk, v, versions } = report;
+  const region = (code: string | null) => labelCountry(code ?? undefined, en);
+  const date = (source: keyof typeof versions) => {
+    const value = versions[source]?.date;
+    return (
+      value && (
+        <>
+          <time dateTime={value}>{value}</time>
+          {versions[source]?.expired && <span className="caution"> · {t('已过期', 'Expired')}</span>}
+        </>
       )
-      .filter(Boolean);
-    if (values.length < 2) return t('来源不足', 'Insufficient data');
-    return new Set(values).size === 1 ? t('一致', 'Match') : t('有差异', 'Differs');
+    );
   };
+  const city = [location?.region, location?.city]
+    .filter((s, i, a) => s && a.indexOf(s) === i)
+    .join(' · ');
   const mark = (flag?: boolean) =>
     flag === undefined ? '—' : flag ? t('匹配', 'Listed') : t('未匹配', 'No match');
   const known = n && n.kind !== 'unknown';
@@ -126,57 +59,51 @@ export function Compare({
   return (
     <>
       <section className="panel diag-card comparison">
-        <h2>
-          <Layers />
-          {t('多库对照', 'IP comparison')}
-        </h2>
+        <div className="strip-title">
+          <h2>
+            <Layers />
+            {t('多库对照', 'IP comparison')}
+          </h2>
+          <CountryMatch disagreement={g.disagreement} t={t} />
+        </div>
         <p className="note">
-          {t(
-            '下方已对照本站快照。开始联网后，浏览器会把 ',
-            'Local data is shown below. Starting sends ',
-          )}
           <b>{ip}</b>
           {t(
-            ' 发给 ipwho.is 和 ipapi.is。城市为估计值，名称译法也可能不同。',
-            ' to ipwho.is and ipapi.is. City estimates and spellings can differ.',
+            ' · 使用本站快照，展开对照不发起新请求。',
+            ' · Uses the current lookup. No additional requests.',
           )}
         </p>
-        <button className="solid" disabled={running} onClick={() => void start()}>
-          {running ? <RefreshCw className="rotate" /> : <Database />}
-          {running
-            ? t('查询中', 'Checking')
-            : items.length
-              ? t('重新对照', 'Retry')
-              : t('开始对照', 'Compare IP')}
-        </button>
-        <div className="results" aria-live="polite">
-          {rows.map((r) => (
-            <CheckRow key={r.source} label={r.source} hint={r.zone}>
-              {r.failed ? (
-                t('暂不可用', 'Unavailable')
-              ) : (
-                <>
-                  {[r.country ? labelCountry(r.country, en) : '', r.region, r.city]
-                    .filter((v, i, a) => v && a.indexOf(v) === i)
-                    .join(' · ') || '—'}
-                  <small>
-                    {[r.asn ? 'AS' + r.asn : '', r.organization].filter(Boolean).join(' · ')}
-                  </small>
-                </>
-              )}
-            </CheckRow>
-          ))}
+        <div className="results">
+          <CheckRow label="DB-IP Lite" hint={date('geo')}>
+            {region(g.primary)}
+            {city && <small>{city}</small>}
+          </CheckRow>
+          <CheckRow label="sapics" hint={date('country')}>
+            {region(g.secondary)}
+          </CheckRow>
         </div>
-        {!running && (
-          <div className="site-grid">
-            {(['country', 'city', 'asn'] as const).map((k, i) => (
-              <div key={k}>
-                <strong>{[t('地区', 'Region'), t('城市', 'City'), 'ASN'][i]}</strong>
-                <span>{consistency(k)}</span>
-              </div>
-            ))}
-          </div>
-        )}
+        <p className="note">
+          {t(
+            '仅比较两个定位库的国家或地区。城市由 DB-IP 估算。',
+            'Only country estimates are compared. DB-IP provides the city estimate.',
+          )}
+        </p>
+        <div className="results">
+          <CheckRow label={t('登记地 · RIR', 'Registration · RIR')} hint={date('reg')}>
+            {region(g.registry)}
+            {registry?.name && <small>{registry.name.toUpperCase()}</small>}
+          </CheckRow>
+          <CheckRow label="OpenASN" hint={date('asn')}>
+            {n?.asn ? 'AS' + n.asn : '—'}
+            {n?.org && <small>{n.org}</small>}
+          </CheckRow>
+        </div>
+        <p className="note">
+          {t(
+            '登记地和网络归属单独列出，无法据此确定设备位置。',
+            'Registration and network ownership alone cannot establish the device location.',
+          )}
+        </p>
       </section>
       <section className="panel diag-card evidence">
         <h2>
@@ -184,9 +111,6 @@ export function Compare({
           {t('质量分析', 'Quality signals')}
         </h2>
         <div className="results">
-          <CheckRow label={t('地址登记', 'Registration')} hint={registry?.name.toUpperCase()}>
-            {labelCountry(registry?.country, en)}
-          </CheckRow>
           <CheckRow label={t('网络角色', 'Network role')}>{role ? t(...role) : '—'}</CheckRow>
           <CheckRow label={t('数据中心标记', 'Hosting flag')}>
             {mark(known ? n.dc : undefined)}
@@ -204,8 +128,8 @@ export function Compare({
         </div>
         <p className="note">
           {t(
-            '评分明细见仪表盘。外部定位仅供对照，不改变分数。住宅运营商并不代表已核实家宽。',
-            'See the dashboard for deductions. External geolocation does not change the score. An ISP label does not confirm a home connection.',
+            '评分明细见仪表盘。仅凭运营商类型无法确认家庭宽带。',
+            'See the dashboard for deductions. An ISP label alone cannot confirm a home connection.',
           )}
         </p>
         {v === 4 && <LivePanel checks={checks} t={t} en={en} />}

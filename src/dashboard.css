@@ -238,8 +238,9 @@ nav button[aria-current]:not([data-page='dashboard']) svg {
   border-radius: 15px;
   color: var(--secondary);
 }
-.comparison .solid {
-  margin-top: 12px;
+.comparison time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .positive {
   color: var(--ok);

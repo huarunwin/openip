@@ -1,0 +1,33 @@
+name: OpenIP health
+
+on:
+  schedule:
+    - cron: '17 0,6,12,18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    if: github.repository == 'huarunwin/openip' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check page, assets, D1 lookups and data age
+        run: python3 scripts/health.py
+      - name: Read recent dataset refreshes
+        id: history
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/data.yml/runs?branch=main&per_page=100" \
+            --jq '[.workflow_runs[] | {event,created_at,conclusion}]' > "$RUNNER_TEMP/refresh.json"
+      - name: Detect missed schedules even when a manual update succeeded
+        if: ${{ !cancelled() && steps.history.outcome == 'success' }}
+        run: python3 scripts/health.py --history "$RUNNER_TEMP/refresh.json"

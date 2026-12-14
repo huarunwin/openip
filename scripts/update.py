@@ -26,7 +26,9 @@ else:
 ENDPOINT = "https://huarun.win/ip"
 OPENASN = "https://github.com/openasn/openasn/releases/download/latest/"
 ORDER = ("risk", "reg", "asn", "geo", "country")
-MAX_AGE = {"risk": 3, "reg": 8, "asn": 10, "geo": 45, "country": 7}
+MAX_AGE = json.loads(
+    (Path(__file__).resolve().parents[1] / "shared/max-age-days.json").read_text()
+)
 
 
 def download(url, dest):
@@ -77,10 +79,14 @@ def city_info(html):
     return link[0], link[1] + "-01", digests[-1], int(counts[-1].replace(",", ""))
 
 
-def check_age(name, text):
-    age = (dt.datetime.now(dt.UTC).date() - dt.date.fromisoformat(text)).days
-    if not -1 <= age <= MAX_AGE[name]:
-        raise ValueError(f"{name} publication date out of bounds: {text}")
+def check_age(name, text, now=None):
+    date = dt.date.fromisoformat(text)
+    start = dt.datetime.combine(date, dt.time(), dt.UTC)
+    age = (now or dt.datetime.now(dt.UTC)) - start
+    if text != date.isoformat() or not dt.timedelta(days=-1) <= age < dt.timedelta(
+        days=MAX_AGE[name]
+    ):
+        raise ValueError(f"{name} publication date out of bounds")
 
 
 def country_asset(release):

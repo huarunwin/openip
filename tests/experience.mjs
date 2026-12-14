@@ -110,19 +110,6 @@ export async function checkExperience(browser, endpoint) {
         },
       });
     }
-    if (u.hostname === 'ipwho.is')
-      return route.fulfill({
-        headers: cors,
-        json: {
-          success: true,
-          ip: '8.8.8.8',
-          country_code: 'US',
-          city: 'Test',
-          connection: { asn: 15169 },
-        },
-      });
-    if (u.hostname === 'api.ipapi.is')
-      return route.fulfill({ headers: cors, status: 429, json: { error: 'quota' } });
     if (u.hostname === 'rdap.arin.net')
       return route.fulfill({
         headers: cors,
@@ -263,9 +250,17 @@ export async function checkExperience(browser, endpoint) {
   await onDashboard('8.8.8.8');
   await click('#toggle-checks');
   assert.equal(await page.locator('.quick-panel').count(), 0);
+  const beforeCompare = calls.length;
   await click('#toggle-compare');
   assert.equal(await search.inputValue(), '1.0.0.1');
-  assert.ok(!calls.includes('ipwho.is'));
+  assert.equal(calls.length, beforeCompare);
+  const comparison = page.locator('.comparison');
+  assert.match(
+    await comparison.innerText(),
+    /两库一致[\s\S]*DB-IP Lite[\s\S]*sapics[\s\S]*RIR[\s\S]*OpenASN[\s\S]*AS15169/,
+  );
+  assert.equal(await comparison.locator('time').count(), 4);
+  assert.equal(await comparison.locator('button').count(), 0);
   assert.ok(!calls.includes('cloudflare-dns.com'));
   await click('.evidence .run-live');
   await page.locator('.evidence .live-results').waitFor();
@@ -275,10 +270,6 @@ export async function checkExperience(browser, endpoint) {
   assert.equal(calls.filter((v) => v === 'cloudflare-dns.com').length, 10);
   await fits();
   await onDashboard('8.8.8.8');
-  await click('.comparison .solid');
-  await page.locator('.comparison .site-grid').waitFor();
-  assert.match(await page.locator('.comparison').innerText(), /暂不可用/);
-  await fits();
   await page.locator('.save-local').scrollIntoViewIfNeeded();
   const scroll = await page.evaluate(() => window.scrollY);
   await prompt(true, '.save-local');
@@ -286,7 +277,7 @@ export async function checkExperience(browser, endpoint) {
   await onDashboard('8.8.8.8');
   assert.equal(await page.evaluate(() => window.scrollY), scroll);
   assert.equal(await search.inputValue(), '1.0.0.1');
-  assert.equal(await page.locator('.comparison .site-grid').count(), 1);
+  assert.equal(await comparison.locator('time').count(), 4);
   await nav('history');
   await page.locator('.pair').waitFor();
   assert.ok(!(await saved())[0].values.dns);

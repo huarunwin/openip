@@ -45,7 +45,7 @@ import { PrivacyMetric } from './privacy-ui.tsx';
 import { Registry, Tools } from './tools.tsx';
 import { HistoryPage, useHistory } from './history.tsx';
 import { Breakdown, ExitOverview, useLiveChecks } from './quality.tsx';
-import { Compare } from './compare.tsx';
+import { Compare, CountryMatch } from './compare.tsx';
 import './style.css';
 import './dashboard.css';
 
@@ -153,7 +153,7 @@ function Score({
     report.unavailable === 'ipv6'
       ? t('名单仅覆盖 IPv4', 'IPv4 lists only')
       : report.unavailable === 'stale'
-        ? t('风险名单已过期', 'Feed out of date')
+        ? t('评分数据已过期', 'Scoring data expired')
         : t('证据不足', 'Insufficient data');
   return (
     <div className="metrics">
@@ -265,13 +265,7 @@ function LocationCard({ report, place, t, en }: { report: Report; place: string;
       <div className="geo-sources">
         <span>DB-IP · {labelCountry(g.primary ?? undefined, en)}</span>
         <span>sapics · {labelCountry(g.secondary ?? undefined, en)}</span>
-        <b className={'chip ' + (g.disagreement ? 'warn' : g.disagreement === false ? 'good' : '')}>
-          {g.disagreement === null
-            ? t('来源不足', 'Insufficient data')
-            : g.disagreement
-              ? t('地区有分歧', 'Different regions')
-              : t('两库一致', 'Countries match')}
-        </b>
+        <CountryMatch disagreement={g.disagreement} t={t} />
       </div>
       {(shared || g.disagreement) && (
         <small className="geo-warning">
@@ -382,7 +376,7 @@ function App() {
   useEffect(() => {
     document.documentElement.lang = en ? 'en' : 'zh-CN';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    document.title = 'OpenIP · ' + (en ? 'IP quality check' : 'IP 质量检测');
+    document.title = 'OpenIP Beta · ' + (en ? 'IP quality check' : 'IP 质量检测');
   }, [en, dark]);
   const net = data?.network,
     geo = data?.location,
@@ -629,6 +623,16 @@ function App() {
                 )}
               </div>
             )}
+            {data && sources.some(([id]) => data.versions[id]?.expired) && (
+              <p role="status" className="notice caution">
+                <AlertCircle />
+                {t('已暂停使用过期数据', 'Expired data excluded')} ·{' '}
+                {sources
+                  .filter(([id]) => data.versions[id]?.expired)
+                  .map(([, name]) => name)
+                  .join(' / ')}
+              </p>
+            )}
             <div aria-busy={loading} aria-live="polite" className="dashboard">
               {!data && loading && (
                 <div className="panel placeholder">
@@ -777,7 +781,7 @@ function App() {
                       )}
                       {expanded === 'compare' && (
                         <div className="dashboard">
-                          <Compare key={data.ip} checks={checks} report={data} t={t} en={en} />
+                          <Compare checks={checks} report={data} t={t} en={en} />
                         </div>
                       )}
                       {expanded === 'registry' && (
@@ -852,7 +856,12 @@ function App() {
                               <Icon />
                             </span>
                             <div>
-                              <strong>{name}</strong>
+                              <strong>
+                                {name}{' '}
+                                {version?.expired && (
+                                  <small className="caution">{t('已过期', 'Expired')}</small>
+                                )}
+                              </strong>
                               <time dateTime={version?.date}>
                                 {version?.date ?? t('等待更新', 'Pending')}
                               </time>
@@ -928,6 +937,9 @@ function App() {
                     <small>{data?.versions[id]?.date}</small>
                   </strong>
                   <p>{t(zh, eng)}</p>
+                  {data?.versions[id]?.expired && (
+                    <span className="chip warn">{t('快照已过期', 'Snapshot expired')}</span>
+                  )}
                   {data?.versions[id] && (
                     <small>
                       {data.versions[id].records.toLocaleString(en ? 'en-US' : 'zh-CN')}{' '}
@@ -1001,8 +1013,8 @@ function App() {
             <>
               <p>
                 {t(
-                  'OpenIP 的项目代码完全开源，采用 MIT 许可证。本站不收集任何用于统计、跟踪或广告的个人信息，不设置跟踪 Cookie，服务端不记录访客 IP、查询历史或检测结果。',
-                  'OpenIP is fully open source under the MIT license. We collect no personal information for analytics, tracking or advertising, set no tracking cookies and keep no server-side visitor IP logs, query history or test results.',
+                  'OpenIP Beta 的项目代码完全开源，采用 MIT 许可证。本站不收集任何用于统计、跟踪或广告的个人信息，不设置跟踪 Cookie，服务端不记录访客 IP、查询历史或检测结果。',
+                  'OpenIP Beta is fully open source under the MIT license. We collect no personal information for analytics, tracking or advertising, set no tracking cookies and keep no server-side visitor IP logs, query history or test results.',
                 )}
               </p>
               <p>
@@ -1013,14 +1025,14 @@ function App() {
               </p>
               <p>
                 {t(
-                  '默认对照本站 DB-IP 和 sapics 快照，不外发目标。手动核验实时黑名单时，Cloudflare DNS、SpamCop、DroneBL 和 Blocklist.de 可看到反向查询地址。仅在启动多库对照后，浏览器才把待查地址发给 ipwho.is 和 ipapi.is。本地开发预览通过 huarun.win 获取出口 IP。',
-                  'Default DB-IP and sapics lookups stay on site. Live list checks send the reversed address via Cloudflare DNS to SpamCop, DroneBL and Blocklist.de. Starting a comparison sends the address to ipwho.is and ipapi.is. Local development previews use huarun.win to detect the public IP.',
+                  '多库对照只使用本站快照，待查地址不会发送给外部定位服务。手动核验实时黑名单时，Cloudflare DNS、SpamCop、DroneBL 和 Blocklist.de 可看到反向查询地址。本地开发预览通过 huarun.win 获取出口 IP。',
+                  'IP comparison uses only our snapshots and sends nothing to external geolocation services. Live list checks send the reversed address via Cloudflare DNS to SpamCop, DroneBL and Blocklist.de. Local development previews use huarun.win to detect the public IP.',
                 )}
               </p>
               <p>
                 {t(
-                  '网络检测只在手动启动后连接所列服务。Cloudflare、Google、Twilio 和 BlackBerry 的 STUN 服务可能看到网页出口以外的公网地址。DNS 测试会观测递归解析器。隐私分在浏览器计算，不上传 WebRTC 候选地址。',
-                  'Tests contact listed services on demand. Cloudflare, Google, Twilio and BlackBerry STUN can see public IPs other than your web exit. DNS tests observe resolvers. Privacy scoring runs locally. WebRTC candidates are not sent to OpenIP.',
+                  '网络检测只在手动启动后连接所列服务。Cloudflare、Google、Twilio 和 BlackBerry 的 STUN 服务可能看到网页出口以外的公网地址。DNS 检测由 dnsleak.dev 观测递归解析器，该服务声明结果保留 10 分钟。隐私分在浏览器计算，不上传 WebRTC 候选地址。',
+                  'Tests contact listed services on demand. Cloudflare, Google, Twilio and BlackBerry STUN can see public IPs other than your web exit. dnsleak.dev observes resolvers and says it retains results for 10 minutes. Privacy scoring runs locally. WebRTC candidates are not sent to OpenIP.',
                 )}
               </p>
               <p>
